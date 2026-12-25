@@ -25,35 +25,3 @@ public data class KeyStatement(
     /** Publication instant. */
     public val createdAt: Instant,
 )
-
-/**
- * Every key version of a user, oldest first.
- *
- * @property userId The user.
- * @property hostUserId The host's id of the user, from which [userId] derives; `null` once deleted.
- * @property deleted Whether the identity is deleted (`PROTOCOL.md` §5.7); its key versions stay.
- * @property versions Key statements, oldest first.
- */
-public data class UserKeys(
-    /** The user. */
-    public val userId: UserId,
-    /** The host's id of the user; `null` once deleted. */
-    public val hostUserId: HostUserId?,
-    /** Whether the identity is deleted. */
-    public val deleted: Boolean,
-    /** Key statements, oldest first. */
-    public val versions: List<KeyStatement>,
-)
-
-/**
- * Result of loading several users' key versions.
- *
- * @property items Key versions of every user that has an identity.
- * @property missingUserIds Requested users without an identity.
- */
-public data class UserKeysBatch(
-    /** Key versions of users with an identity. */
-    public val items: List<UserKeys>,
-    /** Requested users without an identity. */
-    public val missingUserIds: List<UserId>,
-)

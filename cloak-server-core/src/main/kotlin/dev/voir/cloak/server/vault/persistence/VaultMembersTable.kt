@@ -3,13 +3,13 @@ package dev.voir.cloak.server.vault.persistence
 import dev.voir.cloak.server.identity.persistence.IdentityKeysTable
 import dev.voir.cloak.server.persistence.SqlCondition
 import org.jetbrains.exposed.v1.core.ReferenceOption
-import org.jetbrains.exposed.v1.datetime.timestamp
 import org.jetbrains.exposed.v1.core.Table
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.datetime.timestamp
 
 /**
  * Relational schema of `cloak.vault_members`: members with their role, committed key version and
- * the current vault key sealed to them; the envelope is absent while it awaits delivery. A member's
- * own signed acceptance is kept beside whether the server lists the vault as accepted.
+ * their own signed acceptance of the vault.
  */
 internal object VaultMembersTable : Table("cloak.vault_members") {
     /** Vault; deleting it deletes its members. */
@@ -22,22 +22,7 @@ internal object VaultMembersTable : Table("cloak.vault_members") {
         )
 
     /** Member. */
-    val userId = uuid("user_id").index("ix_vault_members__user_id")
-
-    /**
-     * Whether the server lists the vault as accepted by the member (`PROTOCOL.md` §12.4), by their
-     * own acceptance or one of the person who added them.
-     */
-    val accepted = bool("accepted")
-
-    /** Who added the member, per the log; `null` for the vault's creator. */
-    val addedByUserId = uuid("added_by_user_id").nullable()
-
-    /** Key version of the member's own signed `vaultAcceptance` (`PROTOCOL.md` §9); `null` without one. */
-    val acceptanceKeyVersion = integer("acceptance_key_version").nullable()
-
-    /** The member's own signed `vaultAcceptance`, the latest they sent; `null` with [acceptanceKeyVersion]. */
-    val acceptanceSignature = binary("acceptance_signature").nullable()
+    val userId = uuid("user_id")
 
     /** Role: owner, admin, editor or viewer. */
     val role = varchar("role", 16)
@@ -48,14 +33,23 @@ internal object VaultMembersTable : Table("cloak.vault_members") {
     /** `keysDigest` of the committed version, as the log committed it. */
     val keysDigest = binary("keys_digest")
 
-    /** The current vault key sealed to the committed keys; `null` while awaiting delivery. */
-    val keyEnvelope = binary("key_envelope").nullable()
+    /** Who added the member, per the log; `null` for the vault's creator. */
+    val addedByUserId = uuid("added_by_user_id").nullable()
 
-    /** Vault key version [keyEnvelope] holds; `null` with it. */
-    val envelopeKeyVersion = integer("envelope_key_version").nullable()
+    /**
+     * The head the member's own `vaultAcceptance` names (`PROTOCOL.md` §9), the latest of this
+     * membership; `null` for an invitation they have not accepted.
+     */
+    val acceptanceLogSeq = long("acceptance_log_seq").nullable()
 
-    /** Instant the member was added. */
-    val addedAt = timestamp("added_at")
+    /** The member's key version that signed it; `null` with [acceptanceLogSeq]. */
+    val acceptanceKeyVersion = integer("acceptance_key_version").nullable()
+
+    /** Its signature, the latest they sent; `null` with [acceptanceLogSeq]. */
+    val acceptanceSignature = binary("acceptance_signature").nullable()
+
+    /** Instant it was stored; `null` with [acceptanceLogSeq]. */
+    val acceptedAt = timestamp("accepted_at").nullable()
 
     /** Primary key: one membership per vault and user. */
     override val primaryKey: PrimaryKey = PrimaryKey(vaultId, userId, name = "pk_vault_members")
@@ -68,26 +62,16 @@ internal object VaultMembersTable : Table("cloak.vault_members") {
             onUpdate = ReferenceOption.RESTRICT,
             name = "fk_vault_members__user_id_user_key_version__identity_keys",
         )
-        foreignKey(
-            vaultId to VaultKeysTable.vaultId,
-            envelopeKeyVersion to VaultKeysTable.version,
-            onDelete = ReferenceOption.NO_ACTION,
-            onUpdate = ReferenceOption.RESTRICT,
-            name = "fk_vault_members__vault_id_envelope_key_version__vault_keys",
-        )
-        index("ix_vault_members__user_id_accepted", false, userId, accepted)
+        index("ix_vault_members__user_id_user_key_version", false, userId, userKeyVersion)
+        uniqueIndex("uq_vault_members__vault_id__owner", vaultId, filterCondition = { role eq "owner" })
         check("ck_vault_members__role") { SqlCondition("role in ('owner', 'admin', 'editor', 'viewer')") }
         check("ck_vault_members__keys_digest_length") { SqlCondition("octet_length(keys_digest) = 32") }
-        check("ck_vault_members__envelope_complete") {
-            SqlCondition(
-                "(key_envelope is null and envelope_key_version is null) or " +
-                    "(key_envelope is not null and envelope_key_version is not null and octet_length(key_envelope) = 81)",
-            )
-        }
         check("ck_vault_members__acceptance_complete") {
             SqlCondition(
-                "(acceptance_key_version is null and acceptance_signature is null) or " +
-                    "(acceptance_key_version is not null and acceptance_signature is not null and octet_length(acceptance_signature) = 65)",
+                "(acceptance_log_seq is null and acceptance_key_version is null and acceptance_signature is null and accepted_at is null) or " +
+                    "(acceptance_log_seq is not null and acceptance_key_version is not null and acceptance_signature is not null " +
+                    "and accepted_at is not null and acceptance_log_seq >= 1 and acceptance_key_version >= 1 " +
+                    "and octet_length(acceptance_signature) = 65)",
             )
         }
     }

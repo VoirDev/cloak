@@ -13,21 +13,26 @@ const STORE = 'records';
 
 /**
  * Creates a store in the browser's IndexedDB. It persists across reloads and is shared by every
- * tab of the origin; {@link CloakStorage.update} runs in one transaction, so tabs raising the
- * same version record at once cannot lower it.
+ * tab of the origin, which take turns through the browser's Web Locks.
  *
  * @param options Database name and factory.
  * @returns The store; the database opens on first use.
+ * @throws {Error} without IndexedDB or Web Locks, which browsers offer only in a secure context.
+ *   There is no fallback that would let tabs overwrite each other.
  */
 export function createIndexedDbStorage(options: IndexedDbStorageOptions = {}): CloakStorage {
   const name = options.databaseName ?? 'cloak';
+  const factory = options.indexedDB ?? (globalThis as Partial<Pick<Window, 'indexedDB'>>).indexedDB;
+  const { locks } = globalThis.navigator as Partial<Pick<Navigator, 'locks'>>;
+  if (factory === undefined || locks === undefined)
+    throw new Error('Cloak needs IndexedDB and Web Locks, which need HTTPS or localhost');
+  const databases = factory;
   let database: Promise<IDBDatabase> | undefined;
 
   /** Opens the database once, creating its store on first use. */
   function open(): Promise<IDBDatabase> {
     database ??= new Promise<IDBDatabase>((resolve, reject) => {
-      const factory = options.indexedDB ?? globalThis.indexedDB;
-      const request = factory.open(name, 1);
+      const request = databases.open(name, 1);
       request.onupgradeneeded = () => {
         request.result.createObjectStore(STORE);
       };
@@ -87,43 +92,12 @@ export function createIndexedDbStorage(options: IndexedDbStorageOptions = {}): C
     async keys(prefix) {
       // The same key range as deletePrefix: exactly the keys with the prefix.
       const keys = await run('readonly', (store) =>
-        store.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}￿`, false, true)),
+        store.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\uffff`, false, true)),
       );
       return keys.filter((key): key is string => typeof key === 'string');
     },
-    async update(key, change) {
-      const db = await open();
-      await new Promise<void>((resolve, reject) => {
-        const transaction = db.transaction(STORE, 'readwrite');
-        const store = transaction.objectStore(STORE);
-        let failure: unknown;
-        const read = store.get(key);
-        // The put must be issued from this callback, before the transaction auto-commits, so
-        // `change` is synchronous.
-        read.onsuccess = () => {
-          try {
-            const current: unknown = read.result;
-            const next = change(current instanceof Uint8Array ? current : undefined);
-            if (next !== undefined) store.put(next.slice(), key);
-          } catch (error: unknown) {
-            failure = error;
-            transaction.abort();
-          }
-        };
-        transaction.oncomplete = () => {
-          resolve();
-        };
-        transaction.onerror = () => {
-          reject(transaction.error ?? new Error('IndexedDB transaction failed'));
-        };
-        transaction.onabort = () => {
-          reject(
-            failure instanceof Error
-              ? failure
-              : (transaction.error ?? new Error('IndexedDB transaction aborted')),
-          );
-        };
-      });
+    async lock(lockName, work) {
+      return await locks.request(`${name}:${lockName}`, work);
     },
   };
 }

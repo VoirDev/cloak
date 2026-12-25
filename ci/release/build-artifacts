@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
 # Build release artifacts: on a release pull request, after Verify passed for the same commit, builds
-# everything the release publishes, once, exercises it, and lays it out for Publish Release, which
-# uploads it unchanged:
+# everything the release publishes, once, and lays it out for Publish Release, which uploads it
+# unchanged. It runs only what this repository pins; exercise-artifacts, in a job of its own, installs
+# and runs the result in consumers.
 #
 #   1. every Maven publication staged into build/release/repository at the release version, with the
 #      revision in each POM, and checked against ci/release/packages: exactly those artifacts, each
 #      with its POM, Gradle module metadata and sources, no other version;
-#   2. a consumer build (ci/release/consumer) that resolves them from the staged repository alone and
-#      runs them;
-#   3. the npm packages built, packed at the release version and installed into a consumer
-#      (pack-npm), and checked as publication would (publish-npm --dry-run); and
-#   4. the output directory: maven/ with maven.sha256, npm/, VERSION.
+#   2. the npm packages built, packed at the release version (pack-npm) and checked as publication
+#      would (publish-npm --dry-run); and
+#   3. the output directory: maven/ with maven.sha256, npm/, VERSION.
 #
 # Environment:
 #   HEAD_REF     the release branch, release/vX.Y.Z; must match VERSION
@@ -53,10 +52,6 @@ while read -r artifact; do
     fail "$artifact's POM does not name the Apache-2.0 license."
 done < <(read_packages)
 echo "$(wc -l <<<"$expected" | tr -d ' ') artifacts staged at $version."
-
-echo "==> Resolve and run the staged artifacts in a consumer"
-gradle --project-dir ci/release/consumer run \
-  -PstagedRepository="$PWD/$STAGED_REPOSITORY" -PreleaseVersion="$version"
 
 echo "==> Build, pack and check the npm packages"
 (cd cloak-ts && pnpm install --frozen-lockfile && pnpm build)

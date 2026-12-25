@@ -1,50 +1,30 @@
 package dev.voir.cloak.server
 
-import dev.voir.cloak.server.identity.domain.DeleteIdentityCommand
-import dev.voir.cloak.server.identity.domain.UpdateCredentialsCommand
 import dev.voir.cloak.server.identity.domain.KdfParams
-import dev.voir.cloak.server.protocol.LogFields
+import dev.voir.cloak.server.identity.domain.UpdateCredentialsCommand
+import dev.voir.cloak.server.node.domain.NodeId
+import dev.voir.cloak.server.protocol.BlobRules
 import dev.voir.cloak.server.protocol.Merkle
-import dev.voir.cloak.server.protocol.Messages
-import dev.voir.cloak.server.protocol.SectionWriteFields
-import dev.voir.cloak.server.protocol.sha256
-import dev.voir.cloak.server.section.domain.BatchWriteItem
-import dev.voir.cloak.server.section.domain.NodeId
-import dev.voir.cloak.server.section.domain.NodeKey
-import dev.voir.cloak.server.section.domain.NodeOrigin
-import dev.voir.cloak.server.section.domain.NodeType
 import dev.voir.cloak.server.section.domain.SectionName
-import dev.voir.cloak.server.section.domain.SectionRef
-import dev.voir.cloak.server.section.domain.SectionWrite
-import dev.voir.cloak.server.section.domain.SectionWriteInput
+import dev.voir.cloak.server.testing.TestAction
 import dev.voir.cloak.server.testing.TestBlobs
 import dev.voir.cloak.server.testing.TestClient
 import dev.voir.cloak.server.testing.TestPostgres
-import dev.voir.cloak.server.vault.domain.AddMemberCommand
+import dev.voir.cloak.server.testing.TestProtocol
 import dev.voir.cloak.server.vault.domain.CheckpointLeaf
-import dev.voir.cloak.server.vault.domain.CreateVaultCommand
-import dev.voir.cloak.server.vault.domain.LeaveVaultCommand
-import dev.voir.cloak.server.vault.domain.LeftOutWrite
-import dev.voir.cloak.server.vault.domain.LogEntryInput
-import dev.voir.cloak.server.vault.domain.LogEntryKind
-import dev.voir.cloak.server.vault.domain.MemberEnvelope
-import dev.voir.cloak.server.vault.domain.RecordKeyReplacementCommand
 import dev.voir.cloak.server.vault.domain.Role
-import dev.voir.cloak.server.vault.domain.RotateVaultCommand
-import dev.voir.cloak.server.vault.domain.SetMemberRoleCommand
 import dev.voir.cloak.server.vault.domain.Vault
 import dev.voir.cloak.server.vault.domain.VaultId
-import kotlinx.io.bytestring.ByteString
+import dev.voir.cloak.server.vault.domain.VaultKind
 import javax.sql.DataSource
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
+import kotlin.uuid.toJavaUuid
+import kotlinx.io.bytestring.ByteString
 
-/**
- * A Cloak server on a fresh `cloak` schema, with a controllable clock and helpers that act like a
- * client: they read the vault's head and sections from the server, then sign.
- */
+/** A Cloak server on a fresh `cloak` schema, with a controllable clock and helpers that act like a client. */
 internal class CloakFixture(settings: CloakSettings = CloakSettings.defaults()) {
     /** Controllable time. */
     val clock = TestClock(Instant.parse("2026-11-06T10:00:00Z"))
@@ -66,402 +46,108 @@ internal class CloakFixture(settings: CloakSettings = CloakSettings.defaults()) 
             connection.createStatement().use { it.executeQuery(query).apply { next() }.getLong(1) }
         }
 
+    /** Reads one text from the database directly. */
+    fun text(query: String): String? =
+        dataSource.connection.use { connection ->
+            connection.createStatement().use { it.executeQuery(query).apply { next() }.getString(1) }
+        }
+
+    /** Waits until [count] requests wait for a lock another connection holds. */
+    fun awaitBlocked(count: Long) {
+        val end = System.nanoTime() + 10_000_000_000
+        while (number("select count(*) from pg_stat_activity where wait_event_type = 'Lock'") < count) {
+            check(System.nanoTime() < end) { "No request waits for a lock" }
+            Thread.sleep(10)
+        }
+    }
+
     /** Registers a new user with a fresh identity. */
     fun user(): TestClient = TestClient().also { server.identity.register(it.hostUserId, it.registration()) }
 
-    /** The vault as [reader] sees it. */
-    fun vault(reader: TestClient, vaultId: VaultId): Vault = server.vaults.get(reader.id, vaultId)
-
-    /**
-     * Signs one entry as [author], continuing the head [reader] sees (the author by default).
-     *
-     * @return The entry.
-     */
-    fun entry(
-        author: TestClient,
-        vaultId: VaultId,
-        kind: LogEntryKind,
-        subject: TestClient? = null,
-        role: Role? = null,
-        keyVersion: Int? = null,
-        keyCommitment: ByteString? = null,
-        checkpoint: ByteString? = null,
-        seq: Long? = null,
-        previousHash: ByteString? = null,
-        requestEnd: Boolean = true,
-        subjectKeyVersion: Int? = null,
-        subjectKeys: ByteString? = null,
-        nodeId: NodeId? = null,
-        homeVaultId: VaultId? = null,
-        nodeKey: String? = null,
-        sections: String? = null,
-    ): LogEntryInput {
-        val head = runCatching { vault(author, vaultId) }.getOrNull()
-        val fields = LogFields(
-            vaultId = vaultId,
-            seq = seq ?: ((head?.logSeq ?: 0) + 1),
-            previousHash = previousHash ?: head?.logHeadHash,
-            kind = kind,
-            subjectUserId = subject?.id,
-            role = role,
-            keyVersion = keyVersion ?: head?.keyVersion ?: 1,
-            subjectKeys = subjectKeys ?: subject?.let { Messages.keysDigest(it.keys) },
-            subjectKeyVersion = subjectKeyVersion ?: subject?.keys?.keyVersion,
-            keyCommitment = keyCommitment,
-            checkpoint = checkpoint,
-            requestEnd = requestEnd,
-            authorUserId = author.id,
-            authorKeyVersion = author.keys.keyVersion,
-            nodeId = nodeId,
-            homeVaultId = homeVaultId,
-            nodeKey = nodeKey.orEmpty(),
-            sections = sections.orEmpty(),
-        )
-        return fields.toInput(author.signEntry(fields))
+    /** Puts a request of [user] to a vault together and applies it; returns what [build] does. */
+    fun <T> act(user: TestClient, vault: VaultId, build: TestAction.() -> T): T {
+        val action = TestAction(server, user, vault)
+        return action.build().also { action.apply() }
     }
 
-    /** Node origins created or known by this fixture, by node id. */
-    private val origins = mutableMapOf<NodeId, NodeOrigin>()
+    /** Creates a vault. */
+    fun vault(owner: TestClient, kind: VaultKind = VaultKind.SHARED): VaultId =
+        VaultId(Uuid.random()).also { act(owner, it) { create(kind) } }
 
-    /**
-     * Creates a node owned by [owner] in [vaultId], its home, with a signed `node_created`
-     * (`PROTOCOL.md` §7.7), and remembers its origin for later writes.
-     *
-     * @return The node's id.
-     */
-    fun node(owner: TestClient, vaultId: VaultId, key: String = Uuid.random().toString()): NodeId {
-        val origin = NodeOrigin(owner.id, vaultId, NodeKey(key))
-        val log = entry(owner, vaultId, LogEntryKind.NODE_CREATED, nodeId = origin.nodeId, nodeKey = key)
-        server.vaults.appendNodeEntry(owner.id, vaultId, log)
-        origins[origin.nodeId] = origin
-        return origin.nodeId
+    /** Invites a person. */
+    fun invite(admin: TestClient, vault: VaultId, user: TestClient, role: Role = Role.EDITOR) {
+        act(admin, vault) { add(user.keys, role) }
     }
 
+    /** Adds a member, who accepts the vault. */
+    fun join(admin: TestClient, vault: VaultId, user: TestClient, role: Role = Role.EDITOR) {
+        invite(admin, vault, user, role)
+        act(user, vault) { accept() }
+    }
+
+    /** Replaces the keys of [user]; their device signs with the new ones from here on. */
+    fun replaceKeys(user: TestClient) {
+        server.identity.replaceKeys(user.id, user.replaceKeys(soon())) {}
+    }
+
+    /** The vault as [user] sees it. */
+    fun view(user: TestClient, vault: VaultId): Vault = TestAction.view(server, user, vault)
+
+    /** A `notAfter` that has not passed: a minute ahead. */
+    fun soon(): Long = clock.now.epochSeconds + 60
+
     /**
-     * Signs `node_created` entries of [owner] in [vaultId] for [keys], chained from the head [owner]
-     * sees, each a request of its own (`PROTOCOL.md` §7.3), and remembers their origins.
+     * Stores sections of 256 bytes each straight in the database, as writes the server took: what a
+     * vault does with its content is tested without signing every write. The change numbers go on
+     * from the vault's.
      *
-     * @return The entries, in `seq` order.
+     * @return The leaves a checkpoint over them holds.
      */
-    fun nodeEntries(owner: TestClient, vaultId: VaultId, keys: List<String>): List<LogEntryInput> {
-        val head = vault(owner, vaultId)
-        var previous: ByteString? = head.logHeadHash
-        return keys.mapIndexed { index, key ->
-            val nodeId = know(NodeOrigin(owner.id, vaultId, NodeKey(key)))
-            val input = entry(
-                owner, vaultId, LogEntryKind.NODE_CREATED,
-                seq = head.logSeq + 1 + index, previousHash = previous, nodeId = nodeId, nodeKey = key,
-            )
-            previous = sha256(Messages.logEntry(input.toFields(vaultId, owner, previous)))
-            input
+    fun storeSections(vault: VaultId, writer: TestClient, sections: List<Pair<NodeId, String>>, logSeq: Long = 1): List<CheckpointLeaf> {
+        val leaves = sections.map { (node, name) -> CheckpointLeaf(node, SectionName(name), 1, TestBlobs.random(32)) }
+        dataSource.connection.use { connection ->
+            connection.autoCommit = false
+            connection.prepareStatement(
+                """
+                insert into cloak.sections (vault_id, node_id, section_name, vault_key_version, data_version, deleted, log_seq,
+                    log_head_hash, writer_user_id, writer_key_version, ciphertext, ciphertext_hash, signature, write_hash,
+                    change_seq, written_at)
+                select v.id, ?, ?, 1, 1, false, $logSeq, sha256('head'), w.user_id, w.key_version,
+                    decode('01' || repeat('aa', 296), 'hex'), sha256('text'), decode('01' || repeat('aa', 64), 'hex'), ?,
+                    v.change_seq + ?, now()
+                from cloak.vaults v, cloak.identities w where v.id = '${vault.value}' and w.user_id = '${writer.id.value}'
+                """.trimIndent(),
+            ).use { insert ->
+                leaves.forEachIndexed { index, leaf ->
+                    insert.setObject(1, leaf.nodeId.value.toJavaUuid())
+                    insert.setString(2, leaf.sectionName.value)
+                    insert.setBytes(3, leaf.writeHash.toByteArray())
+                    insert.setLong(4, index + 1L)
+                    insert.addBatch()
+                    if (index % 1_000 == 999) insert.executeBatch()
+                }
+                insert.executeBatch()
+            }
+            connection.createStatement().use {
+                it.execute(
+                    "update cloak.vaults set change_seq = change_seq + ${leaves.size}, live_section_count = live_section_count + ${leaves.size}, " +
+                        "stored_entry_count = stored_entry_count + ${leaves.size} where id = '${vault.value}'",
+                )
+            }
+            connection.commit()
         }
+        return leaves.sortedWith(Merkle.sectionOrder)
     }
 
-    /**
-     * Shares names of a node into another vault as its owner, with a signed `node_shared`.
-     *
-     * @return The vault after the entry.
-     */
-    fun share(owner: TestClient, vaultId: VaultId, nodeId: NodeId, sections: String = "*"): Vault {
-        val origin = checkNotNull(origins[nodeId]) { "Unknown node" }
-        val log = entry(
-            owner, vaultId, LogEntryKind.NODE_SHARED,
-            nodeId = nodeId, homeVaultId = origin.homeVaultId, nodeKey = origin.nodeKey.value, sections = sections,
-        )
-        return server.vaults.appendNodeEntry(owner.id, vaultId, log)
-    }
-
-    /** The origin of a node this fixture created. */
-    fun originOf(nodeId: NodeId): NodeOrigin = checkNotNull(origins[nodeId]) { "Unknown node $nodeId" }
-
-    /** Remembers the origin of a node made outside [node], such as by hand-signed entries. */
-    fun know(origin: NodeOrigin): NodeId = origin.nodeId.also { origins[it] = origin }
-
-    /** Creates a vault owned by [owner]. */
-    fun createVault(owner: TestClient, id: VaultId = VaultId(Uuid.random())): VaultId {
-        val log = entry(owner, id, LogEntryKind.VAULT_CREATED, subject = owner, role = Role.OWNER, keyVersion = 1, keyCommitment = TestBlobs.random(32), seq = 1)
-        server.vaults.create(owner.id, CreateVaultCommand(id, TestBlobs.envelope(), log, owner.vaultAcceptance(id)))
-        return id
-    }
-
-    /** [user] accepts a vault they were added to, signing its `vaultAcceptance`. */
-    fun accept(user: TestClient, vaultId: VaultId) {
-        server.members.accept(user.id, vaultId, user.vaultAcceptance(vaultId))
-    }
-
-    /** [user] accepts every vault [inviter] adds them to, signing an `inviterAcceptance`. */
-    fun acceptInviter(user: TestClient, inviter: TestClient) {
-        server.members.acceptInviter(user.id, inviter.id, user.inviterAcceptance(inviter.id))
-    }
-
-    /** Adds [user] to a vault as [role], signed by [admin]. */
-    fun addMember(admin: TestClient, vaultId: VaultId, user: TestClient, role: Role): Vault {
-        val log = entry(admin, vaultId, LogEntryKind.MEMBER_ADDED, subject = user, role = role)
-        val keyVersion = vault(admin, vaultId).keyVersion
-        return server.members.add(admin.id, vaultId, AddMemberCommand(user.id, role, keyVersion, user.keys.keyVersion, TestBlobs.envelope(), log))
-    }
-
-    /** Changes [user]'s role, with a checkpoint when [withCheckpoint]. */
-    fun setRole(admin: TestClient, vaultId: VaultId, user: TestClient, role: Role, withCheckpoint: Boolean = false): Vault {
-        val log = entry(
-            admin,
-            vaultId,
-            LogEntryKind.MEMBER_ROLE_SET,
-            subject = user,
-            role = role,
-            checkpoint = if (withCheckpoint) checkpoint(admin, vaultId) else null,
-            subjectKeyVersion = committedVersion(admin, vaultId, user),
-            subjectKeys = committedDigest(admin, vaultId, user),
-        )
-        return server.members.setRole(admin.id, vaultId, user.id, SetMemberRoleCommand(role, log))
-    }
-
-    /** [user] leaves, with a checkpoint when [withCheckpoint]. */
-    fun leave(user: TestClient, vaultId: VaultId, withCheckpoint: Boolean) {
-        val log = entry(user, vaultId, LogEntryKind.MEMBER_REMOVED, subject = user, checkpoint = if (withCheckpoint) checkpoint(user, vaultId) else null)
-        server.members.leave(user.id, vaultId, LeaveVaultCommand(log))
-    }
-
-    /**
-     * Rotates the key, removing [removed], and seals the new key to [recipients].
-     *
-     * @return The vault afterwards.
-     */
-    fun rotate(
-        admin: TestClient,
-        vaultId: VaultId,
-        removed: List<TestClient> = emptyList(),
-        recipients: List<Pair<TestClient, Int>>,
-        leftOut: List<LeftOutWrite> = emptyList(),
-        checkpoint: ByteString? = null,
-    ): Vault = server.members.rotate(admin.id, vaultId, rotation(admin, vaultId, removed, recipients, leftOut, checkpoint))
-
-    /**
-     * Builds a signed rotation that removes [removed] and seals the new key to [recipients],
-     * against the vault's current state, without sending it.
-     *
-     * @return The rotation.
-     */
-    fun rotation(
-        admin: TestClient,
-        vaultId: VaultId,
-        removed: List<TestClient> = emptyList(),
-        recipients: List<Pair<TestClient, Int>>,
-        leftOut: List<LeftOutWrite> = emptyList(),
-        checkpoint: ByteString? = null,
-    ): RotateVaultCommand {
-        val head = vault(admin, vaultId)
-        val entries = mutableListOf<LogEntryInput>()
-        var seq = head.logSeq
-        var hash: ByteString? = head.logHeadHash
-        val next = head.keyVersion + 1
-        removed.forEach { user ->
-            entries += entry(
-                admin, vaultId, LogEntryKind.MEMBER_REMOVED, subject = user, keyVersion = head.keyVersion,
-                seq = seq + 1, previousHash = hash, requestEnd = false,
-                subjectKeyVersion = committedVersion(admin, vaultId, user), subjectKeys = committedDigest(admin, vaultId, user),
-            )
-            seq += 1
-            hash = sha256(Messages.logEntry(entries.last().toFields(vaultId, admin, hash)))
-        }
-        entries += entry(
-            admin, vaultId, LogEntryKind.KEY_ROTATED, keyVersion = next, keyCommitment = TestBlobs.random(32),
-            checkpoint = checkpoint ?: checkpoint(admin, vaultId, leftOut), seq = seq + 1, previousHash = hash,
-        )
-        val envelopes = recipients.map { (user, version) -> MemberEnvelope(user.id, version, TestBlobs.envelope()) }
-        return RotateVaultCommand(next, TestBlobs.wrappedKey(), envelopes, entries, leftOut)
-    }
-
-    /**
-     * Signs a credentials change for [user] from [expected] (`PROTOCOL.md` §5.4): the statement
-     * names version `expected + 1` and is signed by the user's current keys.
-     */
+    /** Signs a credentials change of [user] from version [expected]. */
     fun credentialsChange(
         user: TestClient,
         expected: Int,
         kdf: KdfParams = KdfParams(TestBlobs.random(16), 131_072, 4),
-        bundle: ByteString = TestBlobs.blob(41 + 129),
-    ): UpdateCredentialsCommand {
-        val statement = Messages.credentials(user.id, user.keys.keyVersion, expected + 1, bundle, kdf)
-        return UpdateCredentialsCommand(expected, kdf, bundle, user.sign(statement))
-    }
+        bundle: ByteString = TestBlobs.blob(BlobRules.FIRST_BUNDLE_BYTES),
+    ): UpdateCredentialsCommand = TestProtocol.credentialsChange(user, expected, kdf, bundle)
 
-    /**
-     * Signs [user]'s identity deletion (`PROTOCOL.md` §5.7) at [credentialsVersion], valid until
-     * [notAfter] (five minutes from the fixture's clock by default).
-     */
-    fun deletion(
-        user: TestClient,
-        credentialsVersion: Int = 1,
-        notAfter: Long = clock.now.epochSeconds + 300,
-    ): DeleteIdentityCommand {
-        val statement = Messages.identityDeletion(user.id, user.keys.keyVersion, credentialsVersion, notAfter)
-        return DeleteIdentityCommand(credentialsVersion, notAfter, user.sign(statement))
-    }
-
-    /** Deletes [user]'s identity with a fresh signed statement at their current credentials version. */
-    fun deleteIdentity(user: TestClient) {
-        val version = server.identity.get(user.id).credentialsVersion
-        server.identity.delete(user.id, deletion(user, version))
-    }
-
-    /** Replaces [user]'s identity keys. */
-    fun replaceKeys(user: TestClient) {
-        server.identity.replaceKeys(user.id, user.replacement())
-        user.acceptReplacement()
-    }
-
-    /** Records [user]'s new keys in a vault, with a checkpoint when [withCheckpoint], and an envelope when [withEnvelope]. */
-    fun recordReplacement(
-        user: TestClient,
-        vaultId: VaultId,
-        withCheckpoint: Boolean,
-        leftOut: List<LeftOutWrite> = emptyList(),
-        withEnvelope: Boolean = true,
-    ): Vault {
-        val log = entry(
-            user, vaultId, LogEntryKind.MEMBER_KEYS_REPLACED, subject = user,
-            checkpoint = if (withCheckpoint) checkpoint(user, vaultId, leftOut) else null,
-        )
-        return server.members.recordKeyReplacement(user.id, vaultId, RecordKeyReplacementCommand(log, if (withEnvelope) TestBlobs.envelope() else null, leftOut))
-    }
-
-    /**
-     * Writes a section as [writer], reading the head and the latest write first, with a ciphertext
-     * of [blocks] padding blocks.
-     *
-     * @return The stored write.
-     */
-    fun write(
-        writer: TestClient,
-        vaultId: VaultId,
-        nodeId: NodeId,
-        name: String,
-        deleted: Boolean = false,
-        nodeType: String = "compute.vps",
-        blocks: Int = 1,
-    ): SectionWrite =
-        server.sections.write(writer.id, SectionRef(vaultId, nodeId, SectionName(name)), writeInput(writer, vaultId, nodeId, name, deleted, nodeType, blocks))
-
-    /**
-     * Creates [count] new sections named [name] on fresh nodes, as [writer], in batches of 100
-     * that each cite the current head.
-     *
-     * @return The new nodes, in write order.
-     */
-    fun writeMany(writer: TestClient, vaultId: VaultId, count: Int, name: String = "general"): List<NodeId> =
-        List(count) { node(writer, vaultId) }.chunked(100).flatMap { chunk ->
-            val head = vault(writer, vaultId)
-            val items = chunk.map { nodeId ->
-                val ciphertext = TestBlobs.ciphertext()
-                val origin = originOf(nodeId)
-                val fields = SectionWriteFields(
-                    vaultId = vaultId,
-                    nodeId = nodeId,
-                    nodeType = NodeType("compute.vps"),
-                    origin = origin,
-                    sectionName = SectionName(name),
-                    vaultKeyVersion = head.keyVersion,
-                    dataVersion = 1,
-                    deleted = false,
-                    logSeq = head.logSeq,
-                    logHeadHash = head.logHeadHash,
-                    previousWriteHash = null,
-                    writerUserId = writer.id,
-                    writerKeyVersion = writer.keys.keyVersion,
-                    ciphertextHash = sha256(ciphertext),
-                )
-                BatchWriteItem(
-                    SectionRef(vaultId, nodeId, SectionName(name)),
-                    SectionWriteInput(
-                        fields.nodeType, fields.vaultKeyVersion, fields.dataVersion, fields.deleted, fields.logSeq,
-                        fields.logHeadHash, null, fields.writerKeyVersion, ciphertext, writer.signWrite(fields),
-                        origin.homeVaultId, origin.ownerUserId, origin.nodeKey.value,
-                    ),
-                )
-            }
-            server.sections.batchWrite(writer.id, items)
-            chunk
-        }
-
-    /** Builds a signed write of a section against the current state. */
-    fun writeInput(
-        writer: TestClient,
-        vaultId: VaultId,
-        nodeId: NodeId,
-        name: String,
-        deleted: Boolean = false,
-        nodeType: String = "compute.vps",
-        blocks: Int = 1,
-    ): SectionWriteInput {
-        val head = vault(writer, vaultId)
-        val ref = SectionRef(vaultId, nodeId, SectionName(name))
-        val latest = runCatching { server.sections.get(writer.id, ref) }.getOrNull()
-        val ciphertext = if (deleted) null else TestBlobs.ciphertext(blocks)
-        val origin = originOf(nodeId)
-        val fields = SectionWriteFields(
-            vaultId = vaultId,
-            nodeId = nodeId,
-            nodeType = NodeType(nodeType),
-            origin = origin,
-            sectionName = SectionName(name),
-            vaultKeyVersion = head.keyVersion,
-            dataVersion = (latest?.input?.dataVersion ?: 0) + 1,
-            deleted = deleted,
-            logSeq = head.logSeq,
-            logHeadHash = head.logHeadHash,
-            previousWriteHash = latest?.writeHash,
-            writerUserId = writer.id,
-            writerKeyVersion = writer.keys.keyVersion,
-            ciphertextHash = ciphertext?.let(::sha256),
-        )
-        return SectionWriteInput(
-            fields.nodeType, fields.vaultKeyVersion, fields.dataVersion, fields.deleted, fields.logSeq,
-            fields.logHeadHash, fields.previousWriteHash, fields.writerKeyVersion, ciphertext, writer.signWrite(fields),
-            origin.homeVaultId, origin.ownerUserId, origin.nodeKey.value,
-        )
-    }
-
-    /** The checkpoint over the vault's latest writes as [reader] reads them, minus [leftOut]. */
-    fun checkpoint(reader: TestClient, vaultId: VaultId, leftOut: List<LeftOutWrite> = emptyList()): ByteString {
-        val excluded = leftOut.map { it.nodeId to it.sectionName }.toSet()
-        return Merkle.root(leaves(reader, vaultId).filterNot { (it.nodeId to it.sectionName) in excluded })
-    }
-
-    /**
-     * The latest write of every live section of a vault as sorted leaves, read through the change
-     * feed: a deletion is never a leaf (`PROTOCOL.md` §7.5).
-     */
-    fun leaves(reader: TestClient, vaultId: VaultId): List<CheckpointLeaf> {
-        val writes = mutableListOf<SectionWrite>()
-        var after: Long? = null
-        do {
-            val page = server.sections.list(reader.id, vaultId, after, limit = 100)
-            writes += page.items
-            after = page.throughChangeSeq
-        } while (page.throughChangeSeq < page.lastChangeSeq)
-        return writes.filterNot { it.input.deleted }
-            .map { CheckpointLeaf(it.section.nodeId, it.section.sectionName, it.input.dataVersion, it.writeHash) }
-            .sortedWith(Merkle.sectionOrder)
-    }
-
-    /** [user]'s committed key version in a vault, read from the log. */
-    private fun committedVersion(reader: TestClient, vaultId: VaultId, user: TestClient): Int =
-        committed(reader, vaultId, user).first
-
-    /** [user]'s committed keys digest in a vault, read from the log. */
-    private fun committedDigest(reader: TestClient, vaultId: VaultId, user: TestClient): ByteString =
-        committed(reader, vaultId, user).second
-
-    /** The last version and digest the log committed for [user]. */
-    private fun committed(reader: TestClient, vaultId: VaultId, user: TestClient): Pair<Int, ByteString> {
-        val entry = server.vaults.log(reader.id, vaultId, limit = 100).items
-            .map { it.input }
-            .last { it.subjectUserId == user.id && it.subjectKeys != null && it.kind != LogEntryKind.MEMBER_REMOVED }
-        return checkNotNull(entry.subjectKeyVersion) to checkNotNull(entry.subjectKeys)
-    }
-
-    /** A clock tests move by hand. */
+    /** A clock the test moves. */
     class TestClock(var now: Instant) : Clock {
         override fun now(): Instant = now
 
@@ -469,22 +155,5 @@ internal class CloakFixture(settings: CloakSettings = CloakSettings.defaults()) 
         fun advance(by: Duration) {
             now += by
         }
-    }
-
-    /** Conversions between the request and protocol shapes of an entry. */
-    companion object {
-        /** The request shape of signed fields. */
-        fun LogFields.toInput(signature: ByteString): LogEntryInput =
-            LogEntryInput(
-                seq, kind, subjectUserId, role, keyVersion, subjectKeys, subjectKeyVersion, keyCommitment, checkpoint, requestEnd,
-                authorKeyVersion, signature, nodeId, homeVaultId, nodeKey.ifEmpty { null }, sections.ifEmpty { null },
-            )
-
-        /** The protocol fields of a request entry that follows the entry hashed [previousHash]. */
-        fun LogEntryInput.toFields(vaultId: VaultId, author: TestClient, previousHash: ByteString?): LogFields =
-            LogFields(
-                vaultId, seq, previousHash, kind, subjectUserId, role, keyVersion, subjectKeys, subjectKeyVersion, keyCommitment, checkpoint,
-                requestEnd, author.id, authorKeyVersion, nodeId, homeVaultId, nodeKey.orEmpty(), sections.orEmpty(),
-            )
     }
 }

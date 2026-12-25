@@ -1,7 +1,7 @@
 package dev.voir.cloak.server.vault.persistence
 
 import dev.voir.cloak.server.persistence.toByteString
-import dev.voir.cloak.server.section.domain.NodeId
+import dev.voir.cloak.server.node.domain.NodeId
 import dev.voir.cloak.server.section.domain.SectionName
 import dev.voir.cloak.server.vault.domain.CheckpointLeaf
 import dev.voir.cloak.server.vault.domain.VaultId
@@ -11,6 +11,7 @@ import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
+import org.jetbrains.exposed.v1.core.greaterEq
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.lessEq
@@ -107,10 +108,10 @@ internal object CheckpointRepository {
         (CheckpointLeavesTable.vaultId eq vaultId.value) and (CheckpointLeavesTable.fromSeq lessEq seq) and
             (CheckpointLeavesTable.untilSeq.isNull() or (CheckpointLeavesTable.untilSeq greater seq))
 
-    /** Sections after this position in checkpoint order. */
+    /** Sections after this position in checkpoint order. The first bound lets a page start in the index where the last ended. */
     private fun LeafPosition.precedes(): Op<Boolean> =
-        (CheckpointLeavesTable.nodeId greater nodeId.value) or
-            ((CheckpointLeavesTable.nodeId eq nodeId.value) and (CheckpointLeavesTable.sectionName greater sectionName.value))
+        (CheckpointLeavesTable.nodeId greaterEq nodeId.value) and
+            ((CheckpointLeavesTable.nodeId greater nodeId.value) or (CheckpointLeavesTable.sectionName greater sectionName.value))
 
     /** The leaf of every open span of a vault, by section. */
     private fun openLeaves(vaultId: VaultId): Map<Pair<NodeId, SectionName>, CheckpointLeaf> =

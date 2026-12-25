@@ -52,10 +52,11 @@ body="$(
 Bumps Cloak to **$tag** in \`$VERSION_FILE\`.
 
 - Verify runs \`ci/verify\` (job **Build and check whole repository**), then **Build release
-  artifacts** builds the Maven artifacts of \`$PACKAGES_FILE\` and the npm packages once, exercises
-  them in consumers and keeps them. Merging publishes exactly those to GitHub Packages after
-  approval in the \`release\` environment, then tags \`$tag\` and creates the GitHub Release.
-- Before merging: the branch is up to date with \`$DEFAULT_BRANCH\`, both required checks are green,
+  artifacts** builds the Maven artifacts of \`$PACKAGES_FILE\` and the npm packages once and keeps
+  them, and **Exercise release artifacts** runs a copy in consumers. Merging publishes exactly the
+  kept ones to GitHub Packages after approval in the \`release\` environment, then tags \`$tag\` and
+  creates the GitHub Release.
+- Before merging: the branch is up to date with \`$DEFAULT_BRANCH\`, all three required checks are green,
   and CHANGELOG.md describes the release.
 
 See docs/development.md#releases.

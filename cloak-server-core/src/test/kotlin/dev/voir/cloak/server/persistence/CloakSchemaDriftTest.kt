@@ -31,7 +31,7 @@ class CloakSchemaDriftTest {
     fun `the declared latest version is the latest migration, and the health check sees it`() {
         val dataSource = TestPostgres.freshDataSource()
         // Gradle runs tests in the project directory, where the migrations are sources.
-        val versions = java.io.File("src/main/resources/db/migration/cloak").list().orEmpty().mapNotNull { Regex("^V(\\d+)__.*\\.sql$").find(it)?.groupValues?.get(1)?.toInt() }
+        val versions = java.io.File("src/main/resources/dev/voir/cloak/migration").list().orEmpty().mapNotNull { Regex("^V(\\d+)__.*\\.sql$").find(it)?.groupValues?.get(1)?.toInt() }
 
         assertEquals(versions.maxOrNull()?.toString(), CloakSchema.LATEST_VERSION)
         assertEquals(true, CloakMigrations.isSchemaCurrent(dataSource))

@@ -8,16 +8,13 @@ import dev.voir.cloak.api.models.Meta
 import dev.voir.cloak.api.models.RegisterIdentityRequest
 import dev.voir.cloak.api.models.ReplaceKeysRequest
 import dev.voir.cloak.api.models.UpdateCredentialsRequest
-import dev.voir.cloak.api.models.UserKeys
 import dev.voir.cloak.server.CloakServer
-import dev.voir.cloak.server.identity.domain.UserId
-import dev.voir.cloak.spring.web.mapping.Wire
 import dev.voir.cloak.spring.web.mapping.toApi
 import dev.voir.cloak.spring.web.mapping.toCommand
+import dev.voir.cloak.spring.web.mapping.toCore
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.http.HttpStatus
 import org.springframework.web.bind.annotation.GetMapping
-import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
@@ -26,17 +23,19 @@ import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 
 /**
- * `/meta`, `/identity…` and `/users…`.
+ * `/meta`, `/identity…` and `/users/keys/batch-get`.
  *
  * @property cloak Cloak operations.
  * @property callers Caller resolution.
+ * @param problems Builds the problems.
  */
 @RestController
 @RequestMapping(CloakPaths.BASE)
 internal class IdentityController(
     private val cloak: CloakServer,
     private val callers: Callers,
-) {
+    problems: Problems,
+) : CloakController(problems) {
     /** `GET /meta`; needs no session. */
     @GetMapping("/meta")
     @CloakOperation("getMeta")
@@ -54,13 +53,11 @@ internal class IdentityController(
     fun register(request: HttpServletRequest, @RequestBody body: RegisterIdentityRequest): Identity =
         cloak.identity.register(callers.requireHost(request), body.toCommand()).toApi()
 
-    /** `POST /identity/deletion`: the caller's signed, expiring deletion (`PROTOCOL.md` §5.7). */
-    @PostMapping("/identity/deletion")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    @CloakOperation("deleteIdentity")
-    fun delete(request: HttpServletRequest, @RequestBody body: DeleteIdentityRequest) {
-        cloak.identity.delete(callers.require(request), body.toCommand())
-    }
+    /** `POST /identity/keys`. */
+    @PostMapping("/identity/keys")
+    @CloakOperation("replaceKeys")
+    fun replaceKeys(request: HttpServletRequest, @RequestBody body: ReplaceKeysRequest): Identity =
+        cloak.identity.replaceKeys(callers.require(request), body.toCommand()) { callers.endOtherSessions(request) }.toApi()
 
     /** `PUT /identity/credentials`. */
     @PutMapping("/identity/credentials")
@@ -68,21 +65,17 @@ internal class IdentityController(
     fun updateCredentials(request: HttpServletRequest, @RequestBody body: UpdateCredentialsRequest): Identity =
         cloak.identity.updateCredentials(callers.require(request), body.toCommand()).toApi()
 
-    /** `PUT /identity/keys`. */
-    @PutMapping("/identity/keys")
-    @CloakOperation("replaceKeys")
-    fun replaceKeys(request: HttpServletRequest, @RequestBody body: ReplaceKeysRequest): Identity =
-        cloak.identity.replaceKeys(callers.require(request), body.toCommand()).toApi()
-
-    /** `GET /users/{userId}/keys`. */
-    @GetMapping("/users/{userId}/keys")
-    @CloakOperation("getUserKeys")
-    fun userKeys(request: HttpServletRequest, @PathVariable userId: String): UserKeys =
-        cloak.identity.userKeys(callers.require(request), Params.user(userId)).toApi()
+    /** `POST /identity/deletion`. */
+    @PostMapping("/identity/deletion")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @CloakOperation("deleteIdentity")
+    fun delete(request: HttpServletRequest, @RequestBody body: DeleteIdentityRequest) {
+        cloak.identity.delete(callers.require(request), body.toCommand())
+    }
 
     /** `POST /users/keys/batch-get`. */
     @PostMapping("/users/keys/batch-get")
     @CloakOperation("batchGetUserKeys")
     fun batchUserKeys(request: HttpServletRequest, @RequestBody body: BatchGetUserKeysRequest): BatchGetUserKeysResponse =
-        cloak.identity.userKeys(callers.require(request), body.userIds.map { UserId(Wire.uuid(it)) }).toApi()
+        cloak.identity.userKeys(callers.require(request), body.toCore()).toApi()
 }

@@ -2,18 +2,14 @@ package dev.voir.cloak.server.persistence
 
 import dev.voir.cloak.server.identity.persistence.IdentitiesTable
 import dev.voir.cloak.server.identity.persistence.IdentityKeysTable
-import dev.voir.cloak.server.section.persistence.SectionRemovalsTable
+import dev.voir.cloak.server.node.persistence.NodeEndsTable
 import dev.voir.cloak.server.section.persistence.SectionsTable
-import dev.voir.cloak.server.vault.persistence.AcceptedInvitersTable
 import dev.voir.cloak.server.vault.persistence.CheckpointLeavesTable
-import dev.voir.cloak.server.vault.persistence.NodeShareNamesTable
-import dev.voir.cloak.server.vault.persistence.NodeSharesTable
-import dev.voir.cloak.server.vault.persistence.NodesTable
+import dev.voir.cloak.server.vault.persistence.VaultEnvelopesTable
 import dev.voir.cloak.server.vault.persistence.VaultKeysTable
 import dev.voir.cloak.server.vault.persistence.VaultLogTable
 import dev.voir.cloak.server.vault.persistence.VaultMembersTable
 import dev.voir.cloak.server.vault.persistence.VaultsTable
-import dev.voir.cloak.server.vault.persistence.WritePauseRequestsTable
 import org.jetbrains.exposed.v1.core.Table
 
 /**
@@ -25,8 +21,8 @@ internal object CloakSchema {
     /** PostgreSQL schema that holds every Cloak table and the Flyway history. */
     const val NAME: String = "cloak"
 
-    /** Flyway location of the Cloak migrations. */
-    const val MIGRATION_LOCATION: String = "classpath:db/migration/cloak"
+    /** Flyway location of the Cloak migrations; outside `db/migration`, which a host's own Flyway scans whole. */
+    const val MIGRATION_LOCATION: String = "classpath:dev/voir/cloak/migration"
 
     /**
      * Version of the latest migration this build carries; a test checks it against the migration
@@ -44,14 +40,10 @@ internal object CloakSchema {
         VaultsTable,
         VaultKeysTable,
         VaultMembersTable,
+        VaultEnvelopesTable,
         VaultLogTable,
         CheckpointLeavesTable,
         SectionsTable,
-        WritePauseRequestsTable,
-        SectionRemovalsTable,
-        NodesTable,
-        NodeSharesTable,
-        NodeShareNamesTable,
-        AcceptedInvitersTable,
+        NodeEndsTable,
     )
 }

@@ -9,18 +9,18 @@ Because anyone who reaches it can act as any user and erase or purge anything, i
 interface as Spring Boot would. Reach it as `127.0.0.1` or `localhost` from the same machine.
 
 It serves the Cloak API under `/cloak/v1` through `cloak-spring-boot-starter` with the starter's
-defaults, including the 16MB request size limit (`cloak.max-request-size`), which a test may change
-with `--cloak.max-request-size=<size>`.
+defaults, including the 16 MB request size limit, which a test may change with
+`--cloak.max-request-size=<size>`, a request guard that limits nothing, and no other sessions to end.
 
 ## Test-only hooks
 
-| Endpoint                                                                                | Stands in for                                                                                                                                                                                                                   |
-| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /dev/users/{hostUserId}/erase` → 204                                              | The host erasing a user from its own code (`IdentityOperations.erase`, `PROTOCOL.md` §5.7). Idempotent.                                                                                                                         |
-| `POST /dev/nodes/{nodeId}/purge?user={hostUserId}` → 200 `{"remainingVaultIds": [...]}` | The host removing a node's sections on a user's behalf when it deletes the resource (`NodeOperations.purge`): only in vaults that user accepted and administers; the vaults the user accepted where sections remain are listed. |
+| Endpoint                                                                                         | Stands in for                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /dev/users/{hostUserId}/erase` → 204                                                       | The host erasing a user from its own code (`IdentityOperations.erase`, `PROTOCOL.md` §5.7), then every vault they own that nobody else is in (`VaultOperations.erase`). Idempotent. |
+| `POST /dev/vaults/{vaultId}/nodes/{nodeId}/purge?user={hostUserId}` → 200 `{"result": "PURGED"}` | The host removing a record of a user whose data ends (`NodeOperations.purge`); the result is a `PurgeResult`.                                                                       |
 
 These hooks exist only here: the starter never serves them, and a real host calls
-`CloakServer.identity.erase` and `CloakServer.nodes.purge` from its own code, behind its own
+`CloakServer.identity.erase`, `CloakServer.vaults.erase` and `CloakServer.nodes.purge` from its own code, behind its own
 authorization.
 
 ```bash

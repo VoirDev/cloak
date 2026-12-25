@@ -17,19 +17,18 @@ public interface CloakEvents {
     /**
      * An operation of the API ended.
      *
-     * @param operation The API's `operationId`, such as `rotateVault`.
+     * @param operation The API's `operationId`, such as `applyChanges`.
      * @param outcome [OUTCOME_OK], or the error code the operation answered with.
      * @param duration Time the operation took, validation included.
      */
     public fun operationCompleted(operation: String, outcome: String, duration: Duration) {}
 
     /**
-     * A checkpoint did not match the stored latest writes, so its author must build it again; a
-     * high rate means writes keep slipping in while checkpoints are built.
+     * A change of a vault was applied.
      *
-     * @param operation The API's `operationId` that carried the checkpoint.
+     * @param kind The change's type, such as `write_section`; for `append_entry` its log entry's kind.
      */
-    public fun checkpointConflict(operation: String) {}
+    public fun changeApplied(kind: String) {}
 
     /**
      * A log entry was stored.
@@ -83,7 +82,7 @@ private class CompositeEvents(
         listeners.forEach { it.operationCompleted(operation, outcome, duration) }
 
     /** Reports to every listener. */
-    override fun checkpointConflict(operation: String) = listeners.forEach { it.checkpointConflict(operation) }
+    override fun changeApplied(kind: String) = listeners.forEach { it.changeApplied(kind) }
 
     /** Reports to every listener. */
     override fun logEntryAppended(kind: String) = listeners.forEach { it.logEntryAppended(kind) }

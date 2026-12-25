@@ -2,7 +2,7 @@
   "protocolVersion": 1,
   "cryptoSuite": 1,
   "generator": "cloak-protocol/tools/generate-vectors.mjs",
-  "description": "Human-readable codes (PROTOCOL.md §10): Crockford base32, secret key, recovery key, fingerprint. Every negative must be refused with `reason`.",
+  "description": "Human-readable codes (PROTOCOL.md §10): Crockford base32, the two prefixed codes and the fingerprint. Decode each `code` and `alsoAccepted` to `bytes`; every negative is refused with `reason`.",
   "crockford": [
     {
       "input": "",
@@ -21,62 +21,104 @@
       "expected": "ZZZZZZZZ"
     }
   ],
-  "secretKey": {
-    "bytes": "d6d1dd760ef9b165bb76f4a7d08320c1",
-    "code": "CS1-TV8X-TXGE-Z6RP-BEVP-YJKX-10S0-R6F0",
-    "lowercase": "cs1-tv8x-txge-z6rp-bevp-yjkx-10s0-r6f0"
-  },
-  "recoveryKey": {
-    "bytes": "3ae84a10ad1b5e1746c22a7a1f4d2b543da4da1f01461b7214edcc8307056cc8",
-    "code": "CR1-7BM4-M45D-3DF1-EHP2-59X1-YK9B-AGYT-9PGZ-0531-PWGM-XQ68-61R5-DK46-G56H"
-  },
+  "codes": [
+    {
+      "kind": "secretKey",
+      "bytes": "dc9b3eabd19e22508094d7e4bbca1e66",
+      "code": "CS1-VJDK-XAYH-KRH5-104M-TZJB-QJGY-CV1G",
+      "alsoAccepted": [
+        "cslvjdkxayhkrh5io4mtzjbqjgycvig",
+        " CS1 VJDK XAYH KRH5 104M TZJB QJGY CV1G "
+      ]
+    },
+    {
+      "kind": "recoveryKey",
+      "bytes": "fe36cb5ccb01234187d337e52376c519a10f4d078b6deecca2159f5d24ad126a",
+      "code": "CR1-ZRVC-PQ6B-04HM-31YK-6ZJJ-6XP5-36GG-YK87-HDPY-XK52-2PFN-T95D-29N9-F18A",
+      "alsoAccepted": [
+        "crlzrvcpq6bo4hm3iyk6zjj6xp536ggyk87hdpyxk522pfnt95d29n9fi8a",
+        " CR1 ZRVC PQ6B 04HM 31YK 6ZJJ 6XP5 36GG YK87 HDPY XK52 2PFN T95D 29N9 F18A "
+      ]
+    }
+  ],
   "fingerprint": {
     "identity": {
-      "name": "owner-v1",
-      "userId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e",
+      "name": "alice-v1",
+      "hostUserId": "alice",
+      "userId": "36231350-c1f4-5eaf-ad19-97af31f3a03d",
       "keyVersion": 1,
-      "encryptionPrivateKey": "2657da9fb5672e9244a29e72bed73fca0a3c1ac16dba4f4f84420085ed5a3af5",
-      "encryptionPublicKey": "e676f99b4df540daf02f5a7c1c0eeed65a44f3236ffed351a56153d8b7e9882b",
-      "signingSeed": "c50b6e2df87d1cbadb324e30d0aae65ae8ac3d053c8ecc46eaf3ce4fa85cf127",
-      "signingPublicKey": "fa82d22e9f45359db0fad7909573a83f3df285260ccbfe00ad0ca1b14b17d1da",
-      "recoveryKey": "3ae84a10ad1b5e1746c22a7a1f4d2b543da4da1f01461b7214edcc8307056cc8",
-      "recoverySigningSeed": "bf78c5da538f3793385d5a042dcbca5f53363f2e6e2d0e9f24016ace5da921f6",
-      "recoverySigningPublicKey": "036fbb718073311dab9676de7a26de40c9a1beb67e8aa50fcb9b219eb3bb89d0",
-      "keysDigest": "8531bd1439be6b680f509e26088cb811762da4845d26a0e7654e9b54a49a0850"
+      "encryptionPrivateKey": "e7a896f401d2869b223df39d1c7dc34d8bbbd252412a40bc475525f17a27f5f7",
+      "signingSeed": "d931c06d099b078991fcd5d6eb53511e555d26781171817c34a5eeaaeb4d9db5",
+      "recoveryKey": "fe36cb5ccb01234187d337e52376c519a10f4d078b6deecca2159f5d24ad126a",
+      "recoverySigningSeed": "031dc6344e26d9d0fa7c817ca1de850fe3f71e2236a5d74109921b2c762db39e",
+      "encryptionPublicKey": "7912901bcb8362aa9b0f4724995548653466675407c6ded23ef231fc2bd8682e",
+      "signingPublicKey": "3ef1b680c31bc4ab0232dbca1e98e3db50120a461424693ee3ba89cc843d7195",
+      "recoverySigningPublicKey": "ac146e2273d215942bdd9d31f68fbe17cdf7ce8c23b98bd70c11e8176e59b654",
+      "keysDigest": "8b0c1b0ef14f1e8041c3793f8cd79b3010edb041af436a6a84f89bcc983cf3e6"
     },
-    "message": "0014636c6f616b2f76312f66696e6765727072696e740192f5a47c3e7b1a9d2e5f6a7b8c9d0e0100000001e676f99b4df540daf02f5a7c1c0eeed65a44f3236ffed351a56153d8b7e9882bfa82d22e9f45359db0fad7909573a83f3df285260ccbfe00ad0ca1b14b17d1da036fbb718073311dab9676de7a26de40c9a1beb67e8aa50fcb9b219eb3bb89d0",
-    "digest": "8531bd1439be6b680f509e26088cb811762da4845d26a0e7654e9b54a49a0850",
-    "code": "GMRV-T51S-QSNP-G3TG-KRK0-H35R-25V2-V944"
+    "message": "0014636c6f616b2f76312f66696e6765727072696e7436231350c1f45eafad1997af31f3a03d01000000017912901bcb8362aa9b0f4724995548653466675407c6ded23ef231fc2bd8682e3ef1b680c31bc4ab0232dbca1e98e3db50120a461424693ee3ba89cc843d7195ac146e2273d215942bdd9d31f68fbe17cdf7ce8c23b98bd70c11e8176e59b654",
+    "digest": "8b0c1b0ef14f1e8041c3793f8cd79b3010edb041af436a6a84f89bcc983cf3e6",
+    "code": "HC61-P3QH-9WF8-0GE3-F4ZR-SNWV-608E-VC21"
   },
   "negatives": [
     {
-      "name": "secret-bad-checksum",
+      "name": "wrong-checksum",
       "kind": "secretKey",
-      "code": "CS1-TW8X-TXGE-Z6RP-BEVP-YJKX-10S0-R6F0",
+      "code": "CS1-VKDK-XAYH-KRH5-104M-TZJB-QJGY-CV1G",
       "reason": "bad_code"
     },
     {
-      "name": "secret-padding-bits",
+      "name": "padding-bits",
       "kind": "secretKey",
-      "code": "CS1-TV8X-TXGE-Z6RP-BEVP-YJKX-10S0-R6F1",
+      "code": "CS1-VJDK-XAYH-KRH5-104M-TZJB-QJGY-CV1H",
       "reason": "bad_code"
     },
     {
-      "name": "secret-no-prefix",
+      "name": "no-prefix",
       "kind": "secretKey",
-      "code": "TV8X-TXGE-Z6RP-BEVP-YJKX-10S0-R6F0",
+      "code": "VJDK-XAYH-KRH5-104M-TZJB-QJGY-CV1G",
       "reason": "bad_code"
     },
     {
-      "name": "secret-wrong-prefix",
+      "name": "recovery-code-for-a-secret-key",
       "kind": "secretKey",
-      "code": "CR1-TV8X-TXGE-Z6RP-BEVP-YJKX-10S0-R6F0",
+      "code": "CR1-ZRVC-PQ6B-04HM-31YK-6ZJJ-6XP5-36GG-YK87-HDPY-XK52-2PFN-T95D-29N9-F18A",
       "reason": "bad_code"
     },
     {
-      "name": "recovery-too-short",
+      "name": "secret-code-for-a-recovery-key",
       "kind": "recoveryKey",
-      "code": "CR1-7BM4-M45D-3DF1-EHP2-59X1-YK9B-AGYT-9PGZ-0531-PWGM-XQ68-61R5-DK46-G5",
+      "code": "CS1-VJDK-XAYH-KRH5-104M-TZJB-QJGY-CV1G",
+      "reason": "bad_code"
+    },
+    {
+      "name": "too-short",
+      "kind": "recoveryKey",
+      "code": "CR1-ZRVC-PQ6B-04HM-31YK-6ZJJ-6XP5-36GG-YK87-HDPY-XK52-2PFN-T95D-29N9-F1",
+      "reason": "bad_code"
+    },
+    {
+      "name": "too-long",
+      "kind": "recoveryKey",
+      "code": "CR1-ZRVC-PQ6B-04HM-31YK-6ZJJ-6XP5-36GG-YK87-HDPY-XK52-2PFN-T95D-29N9-F18A0",
+      "reason": "bad_code"
+    },
+    {
+      "name": "letter-outside-the-alphabet",
+      "kind": "secretKey",
+      "code": "CS1-VUDK-XAYH-KRH5-104M-TZJB-QJGY-CV1G",
+      "reason": "bad_code"
+    },
+    {
+      "name": "other-separator",
+      "kind": "secretKey",
+      "code": "CS1_VJDK_XAYH_KRH5_104M_TZJB_QJGY_CV1G",
+      "reason": "bad_code"
+    },
+    {
+      "name": "letter-that-only-uppercases-to-ascii",
+      "kind": "secretKey",
+      "code": "Cſ1-VJDK-XAYH-KRH5-104M-TZJB-QJGY-CV1G",
       "reason": "bad_code"
     }
   ]

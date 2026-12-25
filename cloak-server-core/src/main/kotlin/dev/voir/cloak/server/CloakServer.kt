@@ -2,20 +2,21 @@ package dev.voir.cloak.server
 
 import dev.voir.cloak.server.access.AccessOperations
 import dev.voir.cloak.server.identity.IdentityOperations
+import dev.voir.cloak.server.identity.IdentityRules
 import dev.voir.cloak.server.meta.Limits
 import dev.voir.cloak.server.meta.Meta
+import dev.voir.cloak.server.node.NodeOperations
 import dev.voir.cloak.server.paging.PageRequest
 import dev.voir.cloak.server.persistence.CloakClock
 import dev.voir.cloak.server.persistence.CloakContext
+import dev.voir.cloak.server.persistence.NoSqlLog
 import dev.voir.cloak.server.protocol.BlobRules
-import dev.voir.cloak.server.section.NodeOperations
 import dev.voir.cloak.server.section.SectionOperations
-import dev.voir.cloak.server.vault.MemberOperations
 import dev.voir.cloak.server.vault.VaultOperations
-import org.jetbrains.exposed.v1.core.DatabaseConfig
-import org.jetbrains.exposed.v1.jdbc.Database
 import javax.sql.DataSource
 import kotlin.time.Clock
+import org.jetbrains.exposed.v1.core.DatabaseConfig
+import org.jetbrains.exposed.v1.jdbc.Database
 
 /**
  * The framework-free Cloak server: every operation of the API, grouped as the spec groups them.
@@ -32,8 +33,7 @@ import kotlin.time.Clock
  *
  * @param dataSource The host's PostgreSQL database.
  * @param clock Source of time; inject a fixed clock in tests.
- * @param settings Request size limit, database timeouts, stored section, invitation and write
- *   pause limits, and the event listener.
+ * @param settings Request size limit, time limits and the event listener.
  */
 public class CloakServer @JvmOverloads constructor(
     dataSource: DataSource,
@@ -42,43 +42,30 @@ public class CloakServer @JvmOverloads constructor(
 ) {
     /** Shared database handle, clock and settings. */
     private val context = CloakContext(
-        Database.connect(dataSource, databaseConfig = DatabaseConfig { defaultMaxAttempts = 1 }),
+        Database.connect(
+            dataSource,
+            databaseConfig = DatabaseConfig {
+                defaultMaxAttempts = 1
+                sqlLogger = NoSqlLog
+            },
+        ),
         CloakClock(clock),
         settings,
     )
 
-    /**
-     * The caller's identity: registration, credentials changes, key replacement and signed
-     * deletion; one user's or up to 100 users' key versions; and the host's [IdentityOperations.erase].
-     */
+    /** The caller's identity and keys, other users' keys, and the host's removal of a user. */
     public val identity: IdentityOperations = IdentityOperations(context)
 
-    /**
-     * Vaults: create, list (accepted or pending), read and signed deletion; node entries, one or up
-     * to 100 `node_created` at once; up to 100 vaults with their next log entries at once; logs, key
-     * versions, checkpoint proofs and leaf lists.
-     */
+    /** Changes vaults with everything in them, and reads their logs, keys and checkpoints. */
     public val vaults: VaultOperations = VaultOperations(context)
 
-    /**
-     * Members: adding, accepting a vault or an inviter, roles, envelopes, leaving, rotation of one
-     * vault or up to 100, key replacements, and pausing and releasing section writes.
-     */
-    public val members: MemberOperations = MemberOperations(context)
-
-    /**
-     * Sections: writes and deletions, one or a batch across vaults; single reads; a vault's change
-     * feed in full or as headers; and the latest headers of up to 100 sections at once.
-     */
+    /** Section reads. */
     public val sections: SectionOperations = SectionOperations(context)
 
-    /**
-     * Nodes: the readable sections of one node or up to 100, across vaults, a page at a time; and
-     * the host's [NodeOperations.purge].
-     */
+    /** Reads nodes, and removes them for the host. */
     public val nodes: NodeOperations = NodeOperations(context)
 
-    /** Access checks for the host's own endpoints, by the host's user ids. */
+    /** The host's own checks of who reads what. */
     public val access: AccessOperations = AccessOperations(context)
 
     /**
@@ -90,29 +77,22 @@ public class CloakServer @JvmOverloads constructor(
         Meta(
             apiVersion = API_VERSION,
             protocolVersion = PROTOCOL_VERSION,
-            cryptoSuites = listOf(IdentityOperations.CRYPTO_SUITE),
-            acceptedBlobFormats = BlobRules.acceptedFormats,
-            deprecatedBlobFormats = BlobRules.deprecatedFormats,
+            cryptoSuites = listOf(IdentityRules.CRYPTO_SUITE),
+            blobFormats = BlobRules.acceptedFormats,
             limits = Limits(
                 maxSectionBytes = BlobRules.MAX_CIPHERTEXT_BYTES,
                 maxRequestBytes = context.settings.maxRequestBytes,
+                maxChangesPerRequest = Limits.MAX_CHANGES_PER_REQUEST,
                 maxBatchSize = Limits.MAX_BATCH_SIZE,
                 maxPageSize = PageRequest.MAX_LIMIT,
                 maxIndexPageSize = PageRequest.MAX_INDEX_LIMIT,
                 maxPageBytes = Limits.MAX_PAGE_BYTES,
                 maxMembersPerVault = Limits.MAX_MEMBERS_PER_VAULT,
+                maxSectionsPerNode = Limits.MAX_SECTIONS_PER_NODE,
                 maxSectionsPerVault = Limits.MAX_SECTIONS_PER_VAULT,
-                maxStoredSectionsPerVault = context.settings.maxStoredSectionsPerVault,
-                writePauseSeconds = context.settings.writePause.seconds.toInt(),
-                writePauseIntervalSeconds = context.settings.writePauseInterval.seconds.toInt(),
-                minKdfMemoryKib = Limits.MIN_KDF_MEMORY_KIB,
-                maxKdfMemoryKib = Limits.MAX_KDF_MEMORY_KIB,
-                minKdfIterations = Limits.MIN_KDF_ITERATIONS,
-                maxKdfIterations = Limits.MAX_KDF_ITERATIONS,
-                maxPendingInvitations = context.settings.maxPendingInvitations,
-                maxPendingInvitationsPerInviter = context.settings.maxPendingInvitationsPerInviter,
-                maxKeyVersions = Limits.MAX_KEY_VERSIONS,
+                maxStoredEntriesPerVault = Limits.MAX_STORED_ENTRIES_PER_VAULT,
             ),
+            now = context.clock.now(),
         )
 
     /** Versions this server implements. */

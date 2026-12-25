@@ -3,10 +3,12 @@ package dev.voir.cloak.spring.web.mapping
 import dev.voir.cloak.server.error.CloakErrorCode
 import dev.voir.cloak.server.error.CloakException
 import dev.voir.cloak.server.error.FieldError
-import dev.voir.cloak.server.section.domain.NodeType
 import dev.voir.cloak.server.section.domain.SectionName
 import dev.voir.cloak.server.vault.domain.LogEntryKind
 import dev.voir.cloak.server.vault.domain.Role
+import dev.voir.cloak.server.vault.domain.VaultId
+import dev.voir.cloak.server.vault.domain.VaultKind
+import dev.voir.cloak.spring.web.RequestRefusal
 import kotlinx.io.bytestring.ByteString
 import java.util.UUID
 import kotlin.io.encoding.Base64
@@ -17,6 +19,7 @@ import kotlin.uuid.toJavaUuid
 import kotlin.uuid.toKotlinUuid
 import dev.voir.cloak.api.models.LogEntryKind as ApiLogEntryKind
 import dev.voir.cloak.api.models.Role as ApiRole
+import dev.voir.cloak.api.models.VaultKind as ApiVaultKind
 
 /**
  * Conversions between generated wire models and core values. CloakJsonConverter's mapper already
@@ -72,18 +75,6 @@ internal object Wire {
     }
 
     /**
-     * Parses a node type.
-     *
-     * @param value Wire value.
-     * @param pointer JSON Pointer of the value.
-     * @return The type.
-     */
-    fun nodeType(value: String, pointer: String): NodeType {
-        if (!NodeType.PATTERN.matches(value)) throw invalid(pointer, "pattern", "Must match ${NodeType.PATTERN}.")
-        return NodeType(value)
-    }
-
-    /**
      * Parses a UUID in its canonical form only, lowercase and hyphenated as the contract writes it
      * (`0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e`): no uppercase, no other grouping, no braces.
      *
@@ -91,17 +82,6 @@ internal object Wire {
      * @return The UUID, or `null` for any other spelling.
      */
     fun canonicalUuid(value: String): Uuid? = Uuid.parseOrNull(value)?.takeIf { it.toString() == value }
-
-    /**
-     * Parses a UUID from a query string, in its canonical form only (see [canonicalUuid]).
-     *
-     * @param value Wire value.
-     * @param pointer JSON Pointer of the value.
-     * @return The UUID.
-     * @throws CloakException `validation_failed`, rule `format`, for any other spelling.
-     */
-    fun uuid(value: String, pointer: String): Uuid =
-        canonicalUuid(value) ?: throw invalid(pointer, "format", "Must be a lowercase hyphenated UUID.")
 
     /** Converts a generated role; the enums share their wire values. */
     fun role(value: ApiRole): Role = Role.fromCode(value.value)
@@ -116,8 +96,18 @@ internal object Wire {
     fun kind(value: LogEntryKind): ApiLogEntryKind =
         checkNotNull(ApiLogEntryKind.fromValue(value.code)) { "Kind ${value.code} is missing from the spec" }
 
+    /** Converts a generated vault kind. */
+    fun vaultKind(value: ApiVaultKind): VaultKind = VaultKind.fromCode(value.value)
+
+    /** Converts a core vault kind. */
+    fun vaultKind(value: VaultKind): ApiVaultKind =
+        checkNotNull(ApiVaultKind.fromValue(value.code)) { "Vault kind ${value.code} is missing from the spec" }
+
     /** Converts a wire UUID. */
     fun uuid(value: UUID): Uuid = value.toKotlinUuid()
+
+    /** Converts a wire vault id. */
+    fun vault(value: UUID): VaultId = VaultId(uuid(value))
 
     /** Converts a core UUID. */
     fun uuid(value: Uuid): UUID = value.toJavaUuid()
@@ -133,10 +123,12 @@ internal object Wire {
      * @param message Explanation.
      * @return The exception to throw.
      */
-    fun invalid(pointer: String, rule: String, message: String): CloakException =
-        CloakException(
-            code = CloakErrorCode.VALIDATION_FAILED,
-            detail = "The request has 1 invalid field.",
-            fieldErrors = listOf(FieldError(pointer, rule, message)),
+    fun invalid(pointer: String, rule: String, message: String): RequestRefusal =
+        RequestRefusal(
+            CloakException(
+                code = CloakErrorCode.VALIDATION_FAILED,
+                detail = "The request has 1 invalid field.",
+                fieldErrors = listOf(FieldError(pointer, rule, message)),
+            ),
         )
 }

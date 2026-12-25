@@ -1,11 +1,15 @@
 package dev.voir.cloak.devserver
 
+import dev.voir.cloak.spring.auth.CloakOtherSessions
 import dev.voir.cloak.spring.auth.CloakPrincipalResolver
+import dev.voir.cloak.spring.guard.CloakRequestGuard
 import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.boot.runApplication
 import org.springframework.context.annotation.Bean
 import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.testcontainers.postgresql.PostgreSQLContainer
+import java.time.Duration
+import java.util.UUID
 import javax.sql.DataSource
 
 /**
@@ -33,6 +37,27 @@ internal class DevServer {
     @Bean
     fun principalResolver(): CloakPrincipalResolver =
         CloakPrincipalResolver { request -> request.getHeader(USER_HEADER) }
+
+    /**
+     * Limits nothing: end-to-end tests send as fast as they can.
+     *
+     * @return The guard.
+     */
+    @Bean
+    fun requestGuard(): CloakRequestGuard =
+        object : CloakRequestGuard {
+            override fun admit(hostUserId: String, operationId: String): Duration? = null
+
+            override fun admitChanges(hostUserId: String, vaultId: UUID, changes: Map<String, Int>): Duration? = null
+        }
+
+    /**
+     * Ends nothing: the header is no session, so there is none to end.
+     *
+     * @return The host's way to end other sessions.
+     */
+    @Bean
+    fun otherSessions(): CloakOtherSessions = CloakOtherSessions { _, _ -> }
 
     /** Constants of the development host. */
     internal companion object {

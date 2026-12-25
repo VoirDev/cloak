@@ -4,37 +4,22 @@ import kotlinx.io.bytestring.ByteString
 import java.math.BigInteger
 import java.security.GeneralSecurityException
 import java.security.KeyFactory
+import java.security.Provider
+import java.security.Security
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 
 /**
- * Why a signature is refused (`PROTOCOL.md` §2).
- *
- * @property code Reason as the test vectors name it.
- */
-internal enum class SignatureRefusal(
-    /** Reason as the test vectors name it. */
-    val code: String,
-) {
-    /** Malformed blob, or the equation does not hold. */
-    BAD_SIGNATURE("bad_signature"),
-
-    /** `S` is not below the group order, or `R` is not canonical. */
-    NON_CANONICAL_SIGNATURE("non_canonical_signature"),
-
-    /** The public key is not a canonical encoding. */
-    NON_CANONICAL_KEY("non_canonical_key"),
-
-    /** The public key is a point of small order. */
-    SMALL_ORDER_KEY("small_order_key"),
-}
-
-/**
  * Ed25519 verified strictly, as RFC 8032 §5.1.7 says, without ZIP-215 relaxations, so the server
  * refuses exactly the signatures every client refuses (`PROTOCOL.md` §2). The encoding checks run
- * first; the JDK's Ed25519 then checks the equation.
+ * first; the JDK's own Ed25519 then checks the equation. It is named, because a provider the host put
+ * before it may accept what others refuse, such as the cofactored equation.
  */
 internal object StrictEd25519 {
+    /** The JDK provider whose Ed25519 checks the cofactorless equation. */
+    private val PROVIDER: Provider =
+        checkNotNull(Security.getProvider("SunEC")) { "Cloak verifies signatures with the JDK's SunEC provider, which is missing" }
+
     /** Order of the edwards25519 prime-order subgroup. */
     private val GROUP_ORDER: BigInteger =
         BigInteger.TWO.pow(252).add(BigInteger("27742317777372353535851937790883648493"))
@@ -67,35 +52,46 @@ internal object StrictEd25519 {
      */
     fun check(publicKey: ByteString, message: ByteString, signatureBlob: ByteString): SignatureRefusal? {
         if (signatureBlob.size != 65 || signatureBlob[0] != 1.toByte()) return SignatureRefusal.BAD_SIGNATURE
-        if (publicKey.size != 32) return SignatureRefusal.NON_CANONICAL_KEY
+        refusal(publicKey)?.let { return it }
         val raw = signatureBlob.toByteArray(startIndex = 1)
-        if (littleEndian(raw.copyOfRange(32, 64)) >= GROUP_ORDER) return SignatureRefusal.NON_CANONICAL_SIGNATURE
-        if (!isCanonicalPoint(raw.copyOfRange(0, 32))) return SignatureRefusal.NON_CANONICAL_SIGNATURE
-        if (!isCanonicalPoint(publicKey.toByteArray())) return SignatureRefusal.NON_CANONICAL_KEY
-        if (isSmallOrder(publicKey)) return SignatureRefusal.SMALL_ORDER_KEY
-        return try {
-            val key = KeyFactory.getInstance("Ed25519")
-                .generatePublic(X509EncodedKeySpec(SPKI_PREFIX + publicKey.toByteArray()))
-            val valid = Signature.getInstance("Ed25519").run {
-                initVerify(key)
-                update(message.toByteArray())
-                verify(raw)
-            }
-            if (valid) null else SignatureRefusal.BAD_SIGNATURE
-        } catch (_: GeneralSecurityException) {
-            SignatureRefusal.BAD_SIGNATURE
-        }
+        val r = raw.copyOfRange(0, 32)
+        if (littleEndian(raw.copyOfRange(32, 64)) >= GROUP_ORDER || !isCanonicalPoint(r)) return SignatureRefusal.NON_CANONICAL_SIGNATURE
+        if (isSmallOrder(r)) return SignatureRefusal.BAD_SIGNATURE
+        return if (satisfiesEquation(publicKey, message, raw)) null else SignatureRefusal.BAD_SIGNATURE
     }
 
     /**
-     * Tells whether a public key is unusable as anyone's signing key: not 32 bytes, not canonical,
-     * or of small order. The server refuses such keys at registration.
+     * Why a public key is unusable as anyone's signing key. The server refuses such keys at
+     * registration and key replacement.
      *
      * @param publicKey Raw Ed25519 public key.
-     * @return Whether the key must be refused.
+     * @return `null` when usable, `non_canonical_key` when not 32 bytes or not canonical,
+     *   `small_order_key` for a point of small order.
      */
-    fun isUnusableKey(publicKey: ByteString): Boolean =
-        publicKey.size != 32 || !isCanonicalPoint(publicKey.toByteArray()) || isSmallOrder(publicKey)
+    fun refusal(publicKey: ByteString): SignatureRefusal? {
+        val point = publicKey.toByteArray()
+        return when {
+            point.size != 32 || !isCanonicalPoint(point) -> SignatureRefusal.NON_CANONICAL_KEY
+            isSmallOrder(point) -> SignatureRefusal.SMALL_ORDER_KEY
+            else -> null
+        }
+    }
+
+    /** Whether the JDK accepts the signature; whatever it throws, as on a key off the curve, means no. */
+    private fun satisfiesEquation(publicKey: ByteString, message: ByteString, signature: ByteArray): Boolean =
+        try {
+            val key = KeyFactory.getInstance("Ed25519", PROVIDER)
+                .generatePublic(X509EncodedKeySpec(SPKI_PREFIX + publicKey.toByteArray()))
+            Signature.getInstance("Ed25519", PROVIDER).run {
+                initVerify(key)
+                update(message.toByteArray())
+                verify(signature)
+            }
+        } catch (_: GeneralSecurityException) {
+            false
+        } catch (_: RuntimeException) {
+            false
+        }
 
     /**
      * Whether a 32-byte encoding is canonical: `y` below the field prime, and no sign bit on a point
@@ -107,9 +103,9 @@ internal object StrictEd25519 {
         return y < FIELD_PRIME && !(signed && (y == BigInteger.ONE || y == FIELD_PRIME - BigInteger.ONE))
     }
 
-    /** Whether a 32-byte key encodes a small-order point. */
-    private fun isSmallOrder(publicKey: ByteString): Boolean =
-        publicKey.toByteArray().joinToString("") { "%02x".format(it) } in SMALL_ORDER_POINTS
+    /** Whether a 32-byte encoding is a point of small order. */
+    private fun isSmallOrder(point: ByteArray): Boolean =
+        point.joinToString("") { "%02x".format(it) } in SMALL_ORDER_POINTS
 
     /** Reads bytes as a little-endian unsigned integer. */
     private fun littleEndian(bytes: ByteArray): BigInteger = BigInteger(1, bytes.reversedArray())

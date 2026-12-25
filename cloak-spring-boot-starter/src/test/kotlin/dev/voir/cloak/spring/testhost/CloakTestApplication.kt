@@ -7,8 +7,8 @@ import org.springframework.context.annotation.Bean
 import javax.sql.DataSource
 
 /**
- * A minimal host: its "authentication" is the `X-Test-User` header, and its database is the
- * shared test container with a fresh `cloak` schema.
+ * A minimal host: its "authentication" is the `X-Test-User` header, its guard a [RecordingGuard],
+ * and its database the shared test container with a fresh `cloak` schema.
  */
 @SpringBootApplication(proxyBeanMethods = false)
 class CloakTestApplication {
@@ -18,6 +18,12 @@ class CloakTestApplication {
     @Bean
     fun principalResolver(): CloakPrincipalResolver =
         CloakPrincipalResolver { request -> request.getHeader(USER_HEADER) }
+
+    @Bean
+    fun requestGuard(): RecordingGuard = RecordingGuard()
+
+    @Bean
+    fun otherSessions(): RecordingOtherSessions = RecordingOtherSessions()
 
     companion object {
         /** Header the test host trusts as its session. */

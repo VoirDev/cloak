@@ -2,6 +2,7 @@ package dev.voir.cloak.spring
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.node.ObjectNode
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory
 import com.networknt.schema.JsonSchemaFactory
 import com.networknt.schema.SchemaLocation
@@ -50,14 +51,41 @@ object OpenApiContract {
         assertTrue(errors.isEmpty(), "$method $path $status does not match $schemaRef: $errors\n$body")
     }
 
-    /** Every operation of the spec as (method, path template with unnamed variables). */
-    val operationKeys: Set<Pair<String, String>> by lazy {
-        document["paths"].properties().flatMap { (template, item) ->
-            item.properties().map { it.key }
-                .filter { it in setOf("get", "put", "post", "patch", "delete") }
-                .map { it.uppercase() to normalize(template) }
-        }.toSet()
+    /**
+     * Fails unless [body] matches a schema of the contract.
+     *
+     * @param schema Its name in `components/schemas`.
+     */
+    fun checkSchema(schema: String, body: String) {
+        val errors = factory.getSchema(SchemaLocation.of("$DOCUMENT_URI#/components/schemas/$schema")).validate(json.readTree(body))
+        assertTrue(errors.isEmpty(), "Does not match $schema: $errors\n$body")
     }
+
+    /**
+     * A schema of the contract with its references resolved and `allOf` merged, one level deep.
+     *
+     * @param schema The schema or a reference.
+     * @return The merged schema.
+     */
+    fun flatten(schema: JsonNode): ObjectNode {
+        val merged = json.createObjectNode()
+        schema["\$ref"]?.let { merged.setAll<ObjectNode>(flatten(resolve(it.asText()))) }
+        schema["allOf"]?.forEach { merged.setAll<ObjectNode>(flatten(it)) }
+        schema.properties().filter { it.key != "\$ref" && it.key != "allOf" }.forEach { merged.set<JsonNode>(it.key, it.value) }
+        return merged
+    }
+
+    /**
+     * The numbers the contract gives as the example of each property of a schema.
+     *
+     * @param schema Its name in `components/schemas`.
+     * @return Property name to example.
+     */
+    fun examples(schema: String): Map<String, Long> =
+        resolve("#/components/schemas/$schema")["properties"].properties().associate { (name, property) -> name to property["examples"][0].asLong() }
+
+    /** The codes of `ErrorCode`. */
+    val errorCodes: List<String> by lazy { resolve("#/components/schemas/ErrorCode")["enum"].map { it.asText() } }
 
     /**
      * One operation of the spec.
@@ -65,15 +93,15 @@ object OpenApiContract {
      * @property method HTTP method.
      * @property template Path template relative to `/cloak/v1`.
      * @property operationId The operation's `operationId`.
-     * @property hasBody Whether it takes a request body.
+     * @property body Schema of the request body, if it takes one.
      */
-    data class Operation(val method: String, val template: String, val operationId: String, val hasBody: Boolean)
+    data class Operation(val method: String, val template: String, val operationId: String, val body: JsonNode?)
 
     /** Every operation of the spec. */
     val specOperations: List<Operation> by lazy {
         document["paths"].properties().flatMap { (template, item) ->
             item.properties().filter { it.key in setOf("get", "put", "post", "patch", "delete") }.map { (method, operation) ->
-                Operation(method.uppercase(), template, operation["operationId"].asText(), operation.has("requestBody"))
+                Operation(method.uppercase(), template, operation["operationId"].asText(), operation["requestBody"]?.get("content")?.get("application/json")?.get("schema"))
             }
         }
     }

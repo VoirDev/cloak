@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Packs the built npm packages (build-artifacts builds them) as the tarballs Publish Release
-# publishes unchanged, and checks them: name, version, files and dependency ranges, that a consumer
-# installs them from the tarballs alone, and that they work there — a user id derives as the
-# protocol's vectors say and a client is created. Writes the tarballs and a SHA256SUMS manifest.
+# publishes unchanged, and checks them: name, version, files and dependency ranges. Writes the
+# tarballs and a SHA256SUMS manifest. Nothing here installs or runs them: exercise-npm does, because
+# a consumer resolves dependencies no lockfile pins.
 #
 #   ci/release/pack-npm <output-directory> <version>
 #
 # Each package's manifest carries the release version only inside its tarball, and the repository's
-# LICENSE is copied in only while packing: the checkout is restored afterwards. Needs Node.js, npm,
-# pnpm and jq; reads no environment variables.
+# LICENSE is copied in only while packing: the checkout is restored afterwards. Needs npm, pnpm
+# and jq; reads no environment variables.
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
@@ -21,21 +21,18 @@ require_semver "$version"
 mkdir -p "$1"
 output="$(cd "$1" && pwd)"
 cd "$(dirname "$0")/../.."
-root="$PWD"
 
 backups="$(mktemp -d)"
-consumer="$(mktemp -d)"
 restore() {
   for entry in "${NPM_PACKAGES[@]}"; do
     read -r _ directory prefix <<<"$entry"
     [ -f "$backups/$prefix.json" ] && cp "$backups/$prefix.json" "$directory/package.json"
     rm -f "$directory/LICENSE"
   done
-  rm -rf "$backups" "$consumer"
+  rm -rf "$backups"
 }
 trap restore EXIT
 
-tarballs=()
 for entry in "${NPM_PACKAGES[@]}"; do
   read -r name directory prefix <<<"$entry"
   echo "==> Pack $name $version"
@@ -70,24 +67,7 @@ for entry in "${NPM_PACKAGES[@]}"; do
   done
   unexpected="$(grep -vE '^package/(LICENSE|README\.md|package\.json|(dist|src)/[A-Za-z0-9_./-]+\.(js|ts|d\.ts|js\.map|d\.ts\.map))$' <<<"$files" || true)"
   [ -z "$unexpected" ] || fail "$(basename "$tarball") holds unexpected files: $(xargs <<<"$unexpected")."
-  tarballs+=("$tarball")
 done
-
-echo "==> Install the tarballs into a consumer and use them"
-vector="$(jq -c '.userIds[0]' "$root/cloak-protocol/test-vectors/v1/identity.json")"
-(
-  cd "$consumer"
-  npm init --yes >/dev/null
-  npm install --ignore-scripts --no-audit --no-fund "${tarballs[@]}" >/dev/null
-  node --input-type=module --eval "
-    import { cloakUserId } from '@voirdev/cloak-crypto';
-    import { createCloakClient, createMemoryStorage } from '@voirdev/cloak-client';
-    const vector = $vector;
-    if (cloakUserId(vector.hostUserId) !== vector.userId) throw new Error('The packed crypto derives another user id.');
-    const client = createCloakClient({ baseUrl: 'https://host.example/cloak/v1', storage: createMemoryStorage() });
-    if (typeof client.unlock !== 'function') throw new Error('The packed client has no unlock.');
-  "
-)
 
 (cd "$output" && shasum -a 256 ./*.tgz | sed 's# \./# #' >SHA256SUMS)
 echo "Packed $(cd "$output" && ls ./*.tgz | xargs -n1 basename | xargs)."

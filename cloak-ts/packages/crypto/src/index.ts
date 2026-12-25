@@ -3,192 +3,152 @@ export {
   isCloakCryptoError,
   type CloakCryptoErrorCode,
 } from './CloakCryptoError.ts';
-export { ENC_BYTES, SIGNATURE_BYTES, requireExactFormat } from './blobs.ts';
-export { equalBytes, fromBase64Url, randomBytes, toBase64Url, utf8 } from './bytes.ts';
-export { Canonical } from './canonical.ts';
+
+export { equalBytes, fromBase64Url, randomBytes, toBase64Url } from './primitives/bytes.ts';
 export {
-  auditPath,
-  checkpointRoot,
-  compareSections,
-  leafData,
-  leafHash,
-  resolveCheckpointProof,
-  sortLeaves,
-  treeHash,
-  verifyAbsence,
-  verifyInclusion,
-  type AbsenceProof,
-  type CheckpointLeaf,
-  type CheckpointLookup,
-  type InclusionProof,
-  type LeafProof,
-} from './checkpoints.ts';
-export {
-  fromCrockford,
   fromRecoveryKeyCode,
   fromSecretKeyCode,
-  toCrockford,
-  toFingerprintCode,
   toRecoveryKeyCode,
   toSecretKeyCode,
-} from './codes.ts';
+} from './primitives/codes.ts';
+export { checkSignature, sign, type SignatureRefusal } from './primitives/signatures.ts';
+
 export {
-  DEFAULT_KDF_COST,
-  KDF_LIMITS,
-  bundleAd,
-  createIdentity,
-  deriveMasterKey,
-  derivePasswordKey,
-  deriveRecoverySigningKey,
+  credentialsMessage,
+  identityDeletionMessage,
+  type CredentialsChange,
+  type IdentityDeletion,
+} from './identity/credentials.ts';
+export {
   encryptionKeyFor,
-  encryptionPublicKey,
   openPrivateKeyBundle,
   openRecoveryKeyBundle,
-  privateKeyBundleKey,
-  publicKeysOf,
-  recoveryBundleKey,
-  replaceIdentityKeys,
-  requireKdfParams,
   sealPrivateKeyBundle,
-  sealRecoveryKeyBundle,
-  secretKeyMaterial,
   wipeIdentitySecrets,
-  type DeriveMasterKeyOptions,
   type IdentitySecrets,
-  type KdfParams,
+} from './identity/keyBundles.ts';
+export { keyReplacementMessage, type KeyReplacement } from './identity/keyReplacement.ts';
+export { followKeyChain, type KeyChainResult } from './identity/keyChain.ts';
+export { verifyKeyStatement, type KeyStatement } from './identity/keyStatements.ts';
+export {
+  createIdentity,
+  holdsKeys,
+  publicKeysOf,
+  replaceIdentityKeys,
   type NewKeyVersion,
-  type PasswordHasher,
   type ReplaceIdentityKeysOptions,
-} from './identity.ts';
+} from './identity/keyVersions.ts';
+export { deriveLocalRecordKey, openLocalRecord, sealLocalRecord } from './identity/localState.ts';
 export {
-  followKeyChain,
-  keyStatementMessage,
-  signKeyStatement,
-  verifyKeyStatement,
-  type KeyChainResult,
-  type KeyStatement,
-} from './keyStatements.ts';
-export { LABELS, type Label } from './labels.ts';
+  DEFAULT_KDF_COST,
+  deriveMasterKey,
+  derivePasswordKey,
+  requireKdfParams,
+  type DeriveMasterKeyOptions,
+  type KdfParams,
+  type PasswordHasher,
+} from './identity/masterKey.ts';
+export { fingerprint, keysDigest, sameKeys, type PublicKeys } from './identity/publicKeys.ts';
+export { deriveRecoverySigningKey, type RecoverySigningKey } from './identity/recoveryKey.ts';
+export { cloakUserId } from './identity/userIds.ts';
+
+export { vaultAcceptanceMessage, type VaultAcceptance } from './vault/acceptances.ts';
 export {
-  deriveLocalRecordKey,
-  localRecordAd,
-  openLocalRecord,
-  sealLocalRecord,
-} from './localState.ts';
+  checkpointRoot,
+  compareSections,
+  openCheckpoint,
+  type CheckpointContents,
+  type CheckpointLeaf,
+} from './vault/checkpoints.ts';
+export { trustedKeys, type CommittedKeys, type KeyTrust } from './vault/keyTrust.ts';
 export {
-  addedBy,
-  logHead,
-  membershipAt,
-  replayVaultLog,
-  sharedSince,
-  type CheckpointRecord,
-  type CreatedNode,
-  type LogEntry,
-  type LogPoint,
-  type LogRefusal,
-  type Membership,
-  type MembershipChange,
-  type NodeShare,
-  type ReplayOptions,
-  type RotationExposure,
-  type ReplayResult,
-  type VaultLogState,
-} from './logReplay.ts';
-export { PADDING_BLOCK, pad, unpad } from './padding.ts';
-export {
-  CRYPTO_SUITE,
-  fingerprint,
-  fingerprintMessage,
-  keysDigest,
-  sameKeys,
-  type PublicKeys,
-} from './publicKeys.ts';
-export {
-  checkSectionOrder,
-  checkpointsAfter,
-  decryptSection,
-  encryptSection,
-  headerWriteHash,
-  openSectionContent,
-  requireSectionSize,
-  sectionCiphertextHash,
-  sectionContentAd,
-  sectionHeaderMessage,
-  sectionWriteMessage,
-  signSectionWrite,
-  toSectionHeader,
-  verifySectionStanding,
-  writeHash,
-  type ContentCheck,
-  type ContentRefusal,
-  type SectionAddress,
-  type SectionHeader,
-  type SectionHeaderFields,
-  type SectionMark,
-  type SectionWrite,
-  type SectionWriteFields,
-  type StandingCheck,
-  type StandingOptions,
-  type StandingRefusal,
-  type WriteCheckpoints,
-  type WriteRefusal,
-} from './sections.ts';
-export { checkEncryptionKey } from './hpke.ts';
-export {
-  SMALL_ORDER_POINTS,
-  checkSignature,
-  checkSigningKey,
-  isSmallOrderKey,
-  requireValidSignature,
-  sign,
-  signingPublicKey,
-  verify,
-  type KeyRefusal,
-  type SignatureRefusal,
-} from './signatures.ts';
-export {
-  ENVELOPE_BYTES,
-  WRAPPED_KEY_BYTES,
-  contentKey,
-  envelopeContext,
-  generateVaultKey,
-  keyCommitment,
-  openEnvelope,
-  previousKeyAd,
-  requireCommittedKey,
-  sealEnvelope,
-  unwrapPreviousKey,
-  wrapKey,
-  wrapPreviousKey,
-  type EnvelopeRecipient,
-} from './vaultKeys.ts';
-export {
-  KIND_CODE,
-  ROLE_CODE,
   entryHash,
-  logMessage,
+  manages,
   roleIncludes,
   signLogEntry,
   type LogEntryFields,
   type LogEntryKind,
   type Role,
-} from './vaultLog.ts';
-export { MAX_HOST_USER_ID_BYTES, USER_NAMESPACE, cloakUserId, uuidV5 } from './userIds.ts';
+  type VaultKind,
+} from './vault/logEntries.ts';
+export type { LogRefusal } from './vault/logRefusal.ts';
 export {
-  MAX_NODE_KEY_BYTES,
-  derivesNode,
-  formatSectionScope,
-  isValidNodeKey,
-  nodeIdOf,
-  parseSectionScope,
-  type NodeOrigin,
-  type SectionScope,
-} from './nodes.ts';
-export { inviterAcceptanceMessage, vaultAcceptanceMessage } from './acceptances.ts';
+  addedBy,
+  logHead,
+  memberSince,
+  membershipAt,
+  type CheckpointRecord,
+  type LogPoint,
+  type Membership,
+  type MembershipChange,
+  type VaultLogState,
+} from './vault/logState.ts';
 export {
-  credentialsMessage,
-  identityDeletionMessage,
-  signIdentityStatement,
-  verifyIdentityStatement,
-  type CredentialsChange,
-} from './credentials.ts';
+  createVaultLogReader,
+  type LogEntry,
+  type ReadVaultLogResult,
+  type RefusedLog,
+  type VaultLogReader,
+  type VaultLogStart,
+} from './vault/readVaultLog.ts';
+export {
+  generateVaultKey,
+  isCommittedKey,
+  keyCommitment,
+  openEnvelope,
+  sealEnvelope,
+  unwrapPreviousKey,
+  wrapPreviousKey,
+  type EnvelopeRecipient,
+  type KeyLink,
+} from './vault/vaultKeys.ts';
+
+export {
+  checkBeforeCheckpoint,
+  type BeforeCheckpoint,
+  type LatestWrite,
+  type MarkedSection,
+  type NodeEnd,
+} from './sections/beforeCheckpoint.ts';
+export {
+  checkNodeDeletion,
+  sectionsDigest,
+  signNodeDeletion,
+  type NodeDeletion,
+  type NodeDeletionCheck,
+  type NodeDeletionFields,
+  type NodeDeletionOptions,
+  type NodeDeletionRefusal,
+} from './sections/nodeDeletions.ts';
+export {
+  encryptSection,
+  openSectionContent,
+  type ContentCheck,
+  type ContentRefusal,
+  type SectionAddress,
+} from './sections/sectionContent.ts';
+export { checkSectionOrder, type OrderedWrite, type SectionMark } from './sections/sectionMarks.ts';
+export { isSectionName } from './sections/sectionNames.ts';
+export {
+  checkSectionStanding,
+  type StandingCheck,
+  type StandingOptions,
+  type StandingRefusal,
+} from './sections/sectionStanding.ts';
+export {
+  headerWriteHash,
+  signSectionWrite,
+  toSectionHeader,
+  writeHash,
+  type SectionHeader,
+  type SectionHeaderFields,
+  type SectionWrite,
+  type SectionWriteFields,
+} from './sections/sectionWrites.ts';
+export {
+  judgingCheckpoints,
+  type HeadRefusal,
+  type JudgingCheckpoints,
+  type OpenCheckpoints,
+  type SignedAtHead,
+} from './sections/signedHead.ts';

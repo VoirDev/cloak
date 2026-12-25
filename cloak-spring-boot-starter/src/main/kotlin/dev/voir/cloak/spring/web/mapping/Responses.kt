@@ -1,13 +1,11 @@
 package dev.voir.cloak.spring.web.mapping
 
-import dev.voir.cloak.api.models.BatchGetCheckpointProofsResponse
-import dev.voir.cloak.api.models.BatchGetNodesResponse
 import dev.voir.cloak.api.models.BatchGetSectionHeadersResponse
 import dev.voir.cloak.api.models.BatchGetUserKeysResponse
-import dev.voir.cloak.api.models.LimitsKdf
-import dev.voir.cloak.api.models.MetaBlobFormats
+import dev.voir.cloak.api.models.ReceivedEnvelope
 import dev.voir.cloak.api.models.VaultKeyList
 import dev.voir.cloak.api.models.VaultPage
+import dev.voir.cloak.server.changes.domain.ChangedVault
 import dev.voir.cloak.server.identity.domain.Identity
 import dev.voir.cloak.server.identity.domain.KdfParams
 import dev.voir.cloak.server.identity.domain.KeyStatement
@@ -15,45 +13,43 @@ import dev.voir.cloak.server.identity.domain.PublicKeys
 import dev.voir.cloak.server.identity.domain.UserKeys
 import dev.voir.cloak.server.identity.domain.UserKeysBatch
 import dev.voir.cloak.server.meta.Meta
+import dev.voir.cloak.server.node.domain.NodeDeletion
+import dev.voir.cloak.server.node.domain.NodeEnd
+import dev.voir.cloak.server.node.domain.NodeSections
 import dev.voir.cloak.server.paging.Page
-import dev.voir.cloak.server.section.domain.NodeSections
-import dev.voir.cloak.server.section.domain.NodeSectionsBatch
 import dev.voir.cloak.server.section.domain.SectionHeader
 import dev.voir.cloak.server.section.domain.SectionHeaderPage
 import dev.voir.cloak.server.section.domain.SectionHeadersBatch
-import dev.voir.cloak.server.section.domain.SectionRef
 import dev.voir.cloak.server.section.domain.SectionPage
-import dev.voir.cloak.server.section.domain.SectionRemoval
+import dev.voir.cloak.server.section.domain.SectionRef
 import dev.voir.cloak.server.section.domain.SectionWrite
 import dev.voir.cloak.server.vault.domain.CheckpointLeaf
 import dev.voir.cloak.server.vault.domain.CheckpointLeafPage
-import dev.voir.cloak.server.vault.domain.CheckpointProof
-import dev.voir.cloak.server.vault.domain.LeafProof
 import dev.voir.cloak.server.vault.domain.LogEntry
 import dev.voir.cloak.server.vault.domain.Vault
 import dev.voir.cloak.server.vault.domain.VaultAcceptance
 import dev.voir.cloak.server.vault.domain.VaultKey
 import dev.voir.cloak.server.vault.domain.VaultLogBatchItem
 import dev.voir.cloak.server.vault.domain.VaultLogPage
+import dev.voir.cloak.api.models.BatchGetVaultsResponse as ApiBatchGetVaultsResponse
+import dev.voir.cloak.api.models.BatchGetVaultsResponseItems as ApiBatchGetVaultsResponseItems
+import dev.voir.cloak.api.models.ChangedVault as ApiChangedVault
 import dev.voir.cloak.api.models.CheckpointLeaf as ApiCheckpointLeaf
 import dev.voir.cloak.api.models.CheckpointLeafPage as ApiCheckpointLeafPage
-import dev.voir.cloak.api.models.CheckpointProof as ApiCheckpointProof
 import dev.voir.cloak.api.models.Identity as ApiIdentity
 import dev.voir.cloak.api.models.KdfParams as ApiKdfParams
 import dev.voir.cloak.api.models.KeyStatement as ApiKeyStatement
-import dev.voir.cloak.api.models.LeafProof as ApiLeafProof
 import dev.voir.cloak.api.models.Limits as ApiLimits
 import dev.voir.cloak.api.models.LogEntry as ApiLogEntry
 import dev.voir.cloak.api.models.Meta as ApiMeta
+import dev.voir.cloak.api.models.NodeDeletion as ApiNodeDeletion
+import dev.voir.cloak.api.models.NodeEnd as ApiNodeEnd
 import dev.voir.cloak.api.models.NodeSections as ApiNodeSections
 import dev.voir.cloak.api.models.PublicKeys as ApiPublicKeys
 import dev.voir.cloak.api.models.SectionHeader as ApiSectionHeader
 import dev.voir.cloak.api.models.SectionHeaderPage as ApiSectionHeaderPage
-import dev.voir.cloak.api.models.SectionRef as ApiSectionRef
 import dev.voir.cloak.api.models.SectionPage as ApiSectionPage
-import dev.voir.cloak.api.models.SectionRemoval as ApiSectionRemoval
-import dev.voir.cloak.api.models.BatchGetVaultsResponse as ApiBatchGetVaultsResponse
-import dev.voir.cloak.api.models.BatchGetVaultsResponseItems as ApiBatchGetVaultsResponseItems
+import dev.voir.cloak.api.models.SectionRef as ApiSectionRef
 import dev.voir.cloak.api.models.SectionWrite as ApiSectionWrite
 import dev.voir.cloak.api.models.UserKeys as ApiUserKeys
 import dev.voir.cloak.api.models.Vault as ApiVault
@@ -69,23 +65,20 @@ internal fun Meta.toApi(): ApiMeta =
         apiVersion = apiVersion,
         protocolVersion = protocolVersion,
         cryptoSuites = cryptoSuites,
-        blobFormats = MetaBlobFormats(acceptedBlobFormats, deprecatedBlobFormats),
+        blobFormats = blobFormats,
+        now = Wire.instant(now),
         limits = ApiLimits(
-            maxPendingInvitations = limits.maxPendingInvitations,
-            maxPendingInvitationsPerInviter = limits.maxPendingInvitationsPerInviter,
             maxSectionBytes = limits.maxSectionBytes,
             maxRequestBytes = limits.maxRequestBytes,
+            maxChangesPerRequest = limits.maxChangesPerRequest,
             maxBatchSize = limits.maxBatchSize,
             maxPageSize = limits.maxPageSize,
             maxIndexPageSize = limits.maxIndexPageSize,
             maxPageBytes = limits.maxPageBytes,
             maxMembersPerVault = limits.maxMembersPerVault,
+            maxSectionsPerNode = limits.maxSectionsPerNode,
             maxSectionsPerVault = limits.maxSectionsPerVault,
-            maxStoredSectionsPerVault = limits.maxStoredSectionsPerVault,
-            writePauseSeconds = limits.writePauseSeconds,
-            writePauseIntervalSeconds = limits.writePauseIntervalSeconds,
-            maxKeyVersions = limits.maxKeyVersions,
-            kdf = LimitsKdf(limits.minKdfMemoryKib, limits.maxKdfMemoryKib, limits.minKdfIterations, limits.maxKdfIterations),
+            maxStoredEntriesPerVault = limits.maxStoredEntriesPerVault,
         ),
     )
 
@@ -138,9 +131,11 @@ internal fun UserKeysBatch.toApi(): BatchGetUserKeysResponse =
 internal fun Vault.toApi(): ApiVault =
     ApiVault(
         id = Wire.uuid(id.value),
+        kind = Wire.vaultKind(kind),
         accepted = accepted,
         acceptance = acceptance?.toApi(),
         addedByUserId = addedByUserId?.let { Wire.uuid(it.value) },
+        unacceptedUserIds = unacceptedUserIds.map { Wire.uuid(it.value) },
         deleted = deleted,
         role = Wire.role(role),
         keyVersion = keyVersion,
@@ -154,20 +149,34 @@ internal fun Vault.toApi(): ApiVault =
 
 /** Maps the caller's signed acceptance of a vault. */
 private fun VaultAcceptance.toApi(): ApiVaultAcceptance =
-    ApiVaultAcceptance(inviterUserId = inviterUserId?.let { Wire.uuid(it.value) }, keyVersion = keyVersion, signature = Wire.text(signature))
+    ApiVaultAcceptance(logSeq, keyVersion, Wire.text(signature), Wire.instant(acceptedAt))
 
 /** Maps a page of vaults. */
-internal fun Page<Vault>.toApi(): VaultPage = VaultPage(nextCursor = nextCursor, items = items.map { it.toApi() })
+internal fun Page<Vault>.toVaultPage(): VaultPage = VaultPage(nextCursor = nextCursor, items = items.map { it.toApi() })
 
-/** Maps key versions. */
+/** Maps a vault a request changed, as it is afterwards. */
+internal fun ChangedVault.toApi(): ApiChangedVault = ApiChangedVault(Wire.uuid(vaultId.value), logSeq, Wire.text(logHeadHash), lastChangeSeq)
+
+/** Maps key versions, each with what was sealed to the caller. */
 internal fun List<VaultKey>.toApi(): VaultKeyList =
-    VaultKeyList(map { ApiVaultKey(it.version, it.previousWrappedKey?.let(Wire::text), Wire.instant(it.createdAt)) })
+    VaultKeyList(
+        map { key ->
+            ApiVaultKey(
+                version = key.version,
+                previousVersion = key.previousVersion,
+                previousWrappedKey = key.previousWrappedKey?.let(Wire::text),
+                envelopes = key.envelopes.map { ReceivedEnvelope(it.userKeyVersion, Wire.text(it.keyEnvelope)) },
+                createdAt = Wire.instant(key.createdAt),
+            )
+        },
+    )
 
 /** Maps a log entry. */
 internal fun LogEntry.toApi(): ApiLogEntry =
     ApiLogEntry(
         seq = input.seq,
         kind = Wire.kind(input.kind),
+        vaultKind = input.vaultKind?.let(Wire::vaultKind),
         subjectUserId = input.subjectUserId?.let { Wire.uuid(it.value) },
         role = input.role?.let(Wire::role),
         keyVersion = input.keyVersion,
@@ -175,13 +184,9 @@ internal fun LogEntry.toApi(): ApiLogEntry =
         subjectKeyVersion = input.subjectKeyVersion,
         keyCommitment = input.keyCommitment?.let(Wire::text),
         checkpoint = input.checkpoint?.let(Wire::text),
-        requestEnd = input.requestEnd,
         authorKeyVersion = input.authorKeyVersion,
-        nodeId = input.nodeId?.let { Wire.uuid(it.value) },
-        homeVaultId = input.homeVaultId?.let { Wire.uuid(it.value) },
-        nodeKey = input.nodeKey,
-        sections = input.sections,
         signature = Wire.text(input.signature),
+        confirmationSignature = input.confirmationSignature?.let(Wire::text),
         authorUserId = Wire.uuid(authorUserId.value),
         entryHash = Wire.text(entryHash),
         createdAt = Wire.instant(createdAt),
@@ -194,16 +199,6 @@ internal fun VaultLogPage.toApi(): ApiVaultLogPage = ApiVaultLogPage(items.map {
 private fun CheckpointLeaf.toApi(): ApiCheckpointLeaf =
     ApiCheckpointLeaf(Wire.uuid(nodeId.value), sectionName.value, dataVersion, Wire.text(writeHash))
 
-/** Maps a leaf with its path. */
-private fun LeafProof.toApi(): ApiLeafProof = ApiLeafProof(index, leaf.toApi(), path.map(Wire::text))
-
-/** Maps a checkpoint proof. */
-internal fun CheckpointProof.toApi(): ApiCheckpointProof =
-    ApiCheckpointProof(checkpointSeq, size, inclusion?.toApi(), before?.toApi(), after?.toApi())
-
-/** Maps proofs in query order. */
-internal fun List<CheckpointProof>.toApi(): BatchGetCheckpointProofsResponse = BatchGetCheckpointProofsResponse(map { it.toApi() })
-
 /** Maps a page of a checkpoint's leaves. */
 internal fun CheckpointLeafPage.toApi(): ApiCheckpointLeafPage =
     ApiCheckpointLeafPage(nextCursor = nextCursor, checkpointSeq = checkpointSeq, size = size, leaves = leaves.map { it.toApi() })
@@ -214,10 +209,6 @@ internal fun SectionHeader.toApi(): ApiSectionHeader =
         vaultId = Wire.uuid(section.vaultId.value),
         nodeId = Wire.uuid(section.nodeId.value),
         sectionName = section.sectionName.value,
-        nodeType = nodeType.value,
-        homeVaultId = Wire.uuid(homeVaultId.value),
-        ownerUserId = Wire.uuid(ownerUserId.value),
-        nodeKey = nodeKey,
         vaultKeyVersion = vaultKeyVersion,
         dataVersion = dataVersion,
         deleted = deleted,
@@ -235,55 +226,66 @@ internal fun SectionHeader.toApi(): ApiSectionHeader =
 
 /** Maps a batch read of section headers. */
 internal fun SectionHeadersBatch.toApi(): BatchGetSectionHeadersResponse =
-    BatchGetSectionHeadersResponse(items.map { it.toApi() }, missing.map { it.toApi() })
+    BatchGetSectionHeadersResponse(items.map { it.toApi() }, missing.map { it.toApi() }, ended.map { it.toApi() })
 
 /** Maps a section. */
-internal fun SectionRef.toApi(): ApiSectionRef = ApiSectionRef(Wire.uuid(vaultId.value), Wire.uuid(nodeId.value), sectionName.value)
+private fun SectionRef.toApi(): ApiSectionRef = ApiSectionRef(Wire.uuid(nodeId.value), sectionName.value)
 
 /** Maps a page of a vault's section headers. */
 internal fun SectionHeaderPage.toApi(): ApiSectionHeaderPage =
-    ApiSectionHeaderPage(items.map { it.toApi() }, removed.map { it.toApi() }, throughChangeSeq, lastChangeSeq)
+    ApiSectionHeaderPage(items.map { it.toApi() }, ended.map { it.toApi() }, throughChangeSeq, lastChangeSeq)
 
-/** Maps a section the host removed. */
-private fun SectionRemoval.toApi(): ApiSectionRemoval = ApiSectionRemoval(Wire.uuid(nodeId.value), sectionName.value, changeSeq)
+/** Maps the end of a node. */
+private fun NodeEnd.toApi(): ApiNodeEnd =
+    ApiNodeEnd(nodeId = Wire.uuid(nodeId.value), changeSeq = changeSeq, deletion = deletion?.toApi(), endedAt = Wire.instant(endedAt))
+
+/** Maps the signed deletion that ended a node. */
+private fun NodeDeletion.toApi(): ApiNodeDeletion =
+    ApiNodeDeletion(
+        logSeq = logSeq,
+        logHeadHash = Wire.text(logHeadHash),
+        sectionsDigest = Wire.text(sectionsDigest),
+        writerUserId = Wire.uuid(writerUserId.value),
+        writerKeyVersion = writerKeyVersion,
+        signature = Wire.text(signature),
+    )
 
 /** Maps the answers of a batch read of vaults. */
 internal fun List<VaultLogBatchItem>.toApi(): ApiBatchGetVaultsResponse =
-    ApiBatchGetVaultsResponse(map { ApiBatchGetVaultsResponseItems(Wire.uuid(it.vaultId.value), it.found, it.vault?.toApi(), it.log?.toApi()) })
+    ApiBatchGetVaultsResponse(map { ApiBatchGetVaultsResponseItems(Wire.uuid(it.vaultId.value), it.vault != null, it.vault?.toApi(), it.log?.toApi()) })
 
-/** Maps a section's latest write. */
+/** Maps a section's latest write with its ciphertext. */
 internal fun SectionWrite.toApi(): ApiSectionWrite =
     ApiSectionWrite(
-        nodeType = input.nodeType.value,
-        homeVaultId = Wire.uuid(input.homeVaultId.value),
-        ownerUserId = Wire.uuid(input.ownerUserId.value),
-        nodeKey = input.nodeKey,
-        vaultKeyVersion = input.vaultKeyVersion,
-        dataVersion = input.dataVersion,
-        deleted = input.deleted,
-        logSeq = input.logSeq,
-        logHeadHash = Wire.text(input.logHeadHash),
-        previousWriteHash = input.previousWriteHash?.let(Wire::text),
-        writerKeyVersion = input.writerKeyVersion,
-        ciphertextHash = ciphertextHash?.let(Wire::text),
-        ciphertext = input.ciphertext?.let(Wire::text),
-        signature = Wire.text(input.signature),
-        vaultId = Wire.uuid(section.vaultId.value),
-        nodeId = Wire.uuid(section.nodeId.value),
-        sectionName = section.sectionName.value,
-        writerUserId = Wire.uuid(writerUserId.value),
-        writeHash = Wire.text(writeHash),
-        changeSeq = changeSeq,
-        writtenAt = Wire.instant(writtenAt),
+        vaultId = Wire.uuid(header.section.vaultId.value),
+        nodeId = Wire.uuid(header.section.nodeId.value),
+        sectionName = header.section.sectionName.value,
+        vaultKeyVersion = header.vaultKeyVersion,
+        dataVersion = header.dataVersion,
+        deleted = header.deleted,
+        logSeq = header.logSeq,
+        logHeadHash = Wire.text(header.logHeadHash),
+        previousWriteHash = header.previousWriteHash?.let(Wire::text),
+        writerUserId = Wire.uuid(header.writerUserId.value),
+        writerKeyVersion = header.writerKeyVersion,
+        ciphertextHash = header.ciphertextHash?.let(Wire::text),
+        signature = Wire.text(header.signature),
+        writeHash = Wire.text(header.writeHash),
+        changeSeq = header.changeSeq,
+        writtenAt = Wire.instant(header.writtenAt),
+        ciphertext = ciphertext?.let(Wire::text),
     )
 
 /** Maps a page of a vault's sections. */
 internal fun SectionPage.toApi(): ApiSectionPage =
-    ApiSectionPage(items.map { it.toApi() }, removed.map { it.toApi() }, throughChangeSeq, lastChangeSeq)
+    ApiSectionPage(items.map { it.toApi() }, ended.map { it.toApi() }, throughChangeSeq, lastChangeSeq)
 
-/** Maps a node's readable sections. */
-internal fun NodeSections.toApi(): ApiNodeSections = ApiNodeSections(nextCursor = nextCursor, nodeId = Wire.uuid(nodeId.value), sections = sections.map { it.toApi() })
-
-/** Maps several nodes. */
-internal fun NodeSectionsBatch.toApi(): BatchGetNodesResponse =
-    BatchGetNodesResponse(items.map { it.toApi() }, missingNodeIds.map { Wire.uuid(it.value) }, unreadNodeIds.map { Wire.uuid(it.value) })
+/** Maps a page of a node. */
+internal fun NodeSections.toApi(): ApiNodeSections =
+    ApiNodeSections(
+        nextCursor = nextCursor,
+        vaultId = Wire.uuid(address.vaultId.value),
+        nodeId = Wire.uuid(address.nodeId.value),
+        sections = sections.map { it.toApi() },
+        end = end?.toApi(),
+    )

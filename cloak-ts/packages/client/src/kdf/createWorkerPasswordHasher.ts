@@ -1,6 +1,6 @@
 import type { KdfParams, PasswordHasher } from '@voirdev/cloak-crypto';
 
-import { CloakPasswordWorkerError } from './CloakPasswordWorkerError.ts';
+import { CloakPasswordWorkerError } from '../errors/CloakPasswordWorkerError.ts';
 import { readKdfResponse, type KdfRequest } from './kdfMessages.ts';
 
 /** The parts of a `Worker` the hasher uses, so tests and other runtimes can supply their own. */

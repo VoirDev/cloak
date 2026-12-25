@@ -23,14 +23,8 @@ public enum class CloakErrorCode(
     /** A signature does not verify against the signer's key. */
     BAD_SIGNATURE("bad_signature", 400, "Bad signature"),
 
-    /** A log entry breaks a rule of `PROTOCOL.md` §7; [CloakException.detail] names it. */
+    /** A log entry breaks a rule of `PROTOCOL.md` §7; see [CloakException.reason]. */
     LOG_REJECTED("log_rejected", 400, "Log entry rejected"),
-
-    /** Unknown blob format version or crypto suite. */
-    UNSUPPORTED_FORMAT("unsupported_format", 400, "Unsupported format"),
-
-    /** A format version that is read-only now. */
-    DEPRECATED_FORMAT("deprecated_format", 400, "Deprecated format"),
 
     /** No valid host session. Raised by adapters, never by the core. */
     UNAUTHENTICATED("unauthenticated", 401, "Authentication required"),
@@ -38,68 +32,52 @@ public enum class CloakErrorCode(
     /** The caller's role is too weak; see [CloakException.role] for the one needed. */
     ROLE_REQUIRED("role_required", 403, "Stronger role required"),
 
+    /** The caller, or the member in [CloakException.userId], has not accepted the vault with their current keys (`PROTOCOL.md` §12.4). */
+    NOT_ACCEPTED("not_accepted", 403, "Vault not accepted"),
+
     /** Missing, or not visible to the caller. */
     NOT_FOUND("not_found", 404, "Not found"),
 
     /** The caller, or the user to add, has no identity yet. */
     IDENTITY_REQUIRED("identity_required", 404, "Identity required"),
 
-    /** A resource with this id exists, or the user is already a member. */
+    /** The path does not have this method. */
+    METHOD_NOT_ALLOWED("method_not_allowed", 405, "Method not allowed"),
+
+    /** A vault or node with this id exists, a signing key is registered, or the user is already a member. */
     ALREADY_EXISTS("already_exists", 409, "Already exists"),
 
-    /** The section's data version moved on; see [CloakException.currentVersion]. */
-    VERSION_CONFLICT("version_conflict", 409, "Version conflict"),
+    /** The vault is not as the request says: its log, key, sections or nodes changed. */
+    VAULT_CHANGED("vault_changed", 409, "Vault changed"),
 
-    /** The vault log moved on since the head a write cites; see [CloakException.currentVersion]. */
-    STALE_HEAD("stale_head", 409, "Stale log head"),
-
-    /** The vault key rotated; see [CloakException.currentVersion]. */
-    VAULT_KEY_VERSION_MISMATCH("vault_key_version_mismatch", 409, "Vault key version mismatch"),
-
-    /** The log moved on; see [CloakException.currentVersion] for its head `seq`. */
-    LOG_CONFLICT("log_conflict", 409, "Log conflict"),
-
-    /** The checkpoint does not match the stored latest writes. */
-    CHECKPOINT_CONFLICT("checkpoint_conflict", 409, "Checkpoint conflict"),
-
-    /** A rotation must reseal to exactly the remaining members. */
-    RECIPIENTS_MISMATCH("recipients_mismatch", 409, "Recipients mismatch"),
-
-    /** Credentials changed on another device. */
+    /** Credentials changed on another device; see [CloakException.currentVersion]. */
     CREDENTIALS_VERSION_CONFLICT("credentials_version_conflict", 409, "Credentials version conflict"),
 
-    /** Identity keys were replaced on another device, or a key version is superseded. */
+    /** Keys were replaced on another device, or by the user in [CloakException.userId]; see [CloakException.currentVersion]. */
     IDENTITY_VERSION_CONFLICT("identity_version_conflict", 409, "Identity version conflict"),
 
-    /**
-     * The caller is an accepted member of a vault that is not deleted and has another member who is
-     * not deleted, so their identity cannot be deleted yet (`PROTOCOL.md` §5.7).
-     */
+    /** The caller owns a vault with another member who is not deleted, or has not left one they accepted; see [CloakException.vaultIds]. */
     IDENTITY_IN_VAULTS("identity_in_vaults", 409, "Identity in vaults"),
 
-    /** Someone else's write pause holds the vault, and the caller may not replace it. */
-    PAUSE_HELD("pause_held", 409, "Pause held"),
-
-    /** The person has as many vaults awaiting their acceptance as allowed (`PROTOCOL.md` §12.4). */
-    TOO_MANY_INVITATIONS("too_many_invitations", 409, "Too many invitations"),
+    /** The caller has accepted as many vaults as a person may (`PROTOCOL.md` §13). */
+    TOO_MANY_VAULTS("too_many_vaults", 409, "Too many vaults"),
 
     /** The caller, or the user the request names, is deleted (`PROTOCOL.md` §5.7). */
     IDENTITY_DELETED("identity_deleted", 410, "Identity deleted"),
 
-    /** The body or a section is larger than the limit. */
+    /** The node was deleted or removed from the vault, for good (`PROTOCOL.md` §8.5). */
+    NODE_ENDED("node_ended", 410, "Node ended"),
+
+    /** The request body is larger than the limit. */
     PAYLOAD_TOO_LARGE("payload_too_large", 413, "Payload too large"),
 
-    /**
-     * The host's request guard refused the request, or a member who is not an admin paused a vault's
-     * writes again within [dev.voir.cloak.server.CloakSettings.writePauseInterval]; see
-     * [CloakException.retryAfterSeconds].
-     */
+    /** The body is not JSON. */
+    UNSUPPORTED_MEDIA_TYPE("unsupported_media_type", 415, "Unsupported media type"),
+
+    /** The host's request guard refused the request; see [CloakException.retryAfterSeconds]. Raised by adapters. */
     RATE_LIMITED("rate_limited", 429, "Too many requests"),
 
-    /**
-     * The vault is busy, its section writes are paused for a checkpoint, or the request ran out of
-     * database time; see [CloakException.retryAfterSeconds].
-     */
+    /** The vault is busy, or the request ran out of time; nothing was applied. See [CloakException.retryAfterSeconds]. */
     BUSY("busy", 503, "Busy"),
 
     /** Unexpected failure. Raised by adapters for any other exception. */

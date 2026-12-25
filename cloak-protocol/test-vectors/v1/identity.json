@@ -2,80 +2,126 @@
   "protocolVersion": 1,
   "cryptoSuite": 1,
   "generator": "cloak-protocol/tools/generate-vectors.mjs",
-  "description": "Identity keys and key statements (PROTOCOL.md §5.1, §5.2). Version 1 is signed by its signing key; version n + 1 also by the recovery signing key of version n. `userIds` derives each Cloak user id from a host user id (§5.0): UUIDv5 under `userNamespace`, over the host id's UTF-8 bytes.",
+  "description": "Identities (PROTOCOL.md §5). `statements` make every version of `identities` the ones a reader trusts: version 1 is signed by its signing key, version n + 1 also by the recovery signing key of version n; each of `statementNegatives` fails to make `identity`, with `changedKeys` in place of its own where given, follow `previous`. `userIds` derive ids (§5.0); no id derives from `refusedHostUserIds`. `requests` are signed by `signer`: `signature` with the signing key, `recoverySignature` with the recovery signing key (§5.5–§5.7, §9).",
   "identities": [
     {
-      "name": "owner-v1",
-      "userId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e",
+      "name": "alice-v1",
+      "hostUserId": "alice",
+      "userId": "36231350-c1f4-5eaf-ad19-97af31f3a03d",
       "keyVersion": 1,
-      "encryptionPrivateKey": "2657da9fb5672e9244a29e72bed73fca0a3c1ac16dba4f4f84420085ed5a3af5",
-      "encryptionPublicKey": "e676f99b4df540daf02f5a7c1c0eeed65a44f3236ffed351a56153d8b7e9882b",
-      "signingSeed": "c50b6e2df87d1cbadb324e30d0aae65ae8ac3d053c8ecc46eaf3ce4fa85cf127",
-      "signingPublicKey": "fa82d22e9f45359db0fad7909573a83f3df285260ccbfe00ad0ca1b14b17d1da",
-      "recoveryKey": "3ae84a10ad1b5e1746c22a7a1f4d2b543da4da1f01461b7214edcc8307056cc8",
-      "recoverySigningSeed": "bf78c5da538f3793385d5a042dcbca5f53363f2e6e2d0e9f24016ace5da921f6",
-      "recoverySigningPublicKey": "036fbb718073311dab9676de7a26de40c9a1beb67e8aa50fcb9b219eb3bb89d0",
-      "keysDigest": "8531bd1439be6b680f509e26088cb811762da4845d26a0e7654e9b54a49a0850"
+      "encryptionPrivateKey": "e7a896f401d2869b223df39d1c7dc34d8bbbd252412a40bc475525f17a27f5f7",
+      "signingSeed": "d931c06d099b078991fcd5d6eb53511e555d26781171817c34a5eeaaeb4d9db5",
+      "recoveryKey": "fe36cb5ccb01234187d337e52376c519a10f4d078b6deecca2159f5d24ad126a",
+      "recoverySigningSeed": "031dc6344e26d9d0fa7c817ca1de850fe3f71e2236a5d74109921b2c762db39e",
+      "encryptionPublicKey": "7912901bcb8362aa9b0f4724995548653466675407c6ded23ef231fc2bd8682e",
+      "signingPublicKey": "3ef1b680c31bc4ab0232dbca1e98e3db50120a461424693ee3ba89cc843d7195",
+      "recoverySigningPublicKey": "ac146e2273d215942bdd9d31f68fbe17cdf7ce8c23b98bd70c11e8176e59b654",
+      "keysDigest": "8b0c1b0ef14f1e8041c3793f8cd79b3010edb041af436a6a84f89bcc983cf3e6"
     },
     {
-      "name": "owner-v2",
-      "userId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e",
+      "name": "alice-v2",
+      "hostUserId": "alice",
+      "userId": "36231350-c1f4-5eaf-ad19-97af31f3a03d",
       "keyVersion": 2,
-      "encryptionPrivateKey": "9dc0ec28c4145e96356101efd67dd996f8a7dc50377e32efc0852cc30d61c40c",
-      "encryptionPublicKey": "45132d817b5015b28d3af60d767c6a89a438888f42341fff0a664602e6ad453c",
-      "signingSeed": "743901f1bd431544c7596afad4bd52bbc622f9a62806e7ad541117d8be066800",
-      "signingPublicKey": "49d81119f18a9f4de7d05c55aa7ef11b10a4c1c087ea5b212968a5b1d9e7766c",
-      "recoveryKey": "feec0fc8d25565cb093ffa7cd9448127462292e27df78809572d5e481f12a961",
-      "recoverySigningSeed": "ca846f16f86ac96277a040f0b6bfb9c08374171fbff37f3d86b9bf56106d0675",
-      "recoverySigningPublicKey": "9c61322b8cb52d3656b188fd2d679f82856f7c8d1657fa3197bc759fea8521d0",
-      "keysDigest": "24f27d24d80a37e2aee729da278e3240f04a6bf2cd5a36820ce31dd154f9d982"
+      "encryptionPrivateKey": "274c8aa3ddaa98cd2bd9650b9e01db4ce64fd6fe54eac8acd25d475dff3b6dac",
+      "signingSeed": "d1c1784c465e13795af37a8615e1ade56ed95660b9d949cced85eb7e3c297b06",
+      "recoveryKey": "3f83f5549228fa99aafaf62ea98acb0cd4a6b6243207bd76afdf5ffe4b10c8e6",
+      "recoverySigningSeed": "23507327fd77acfd6d9da133cf35bec59827bdb6b9df8ebb427a426823825631",
+      "encryptionPublicKey": "f45d3d9c5d5c2fb37f91c359e2fff2c46f179a52e97a5c07e6731d67cf679561",
+      "signingPublicKey": "c4f80f0136070471425cc3be45f767b54a8f47518ae52379f4a21e7e4a9b561b",
+      "recoverySigningPublicKey": "dbada00ea95a2a2a0ea0a881634be0f0cb5105ce54cefab9f250ad8ff9e07bf3",
+      "keysDigest": "14f6a8cf12a759f60fb4202a63d8f7de38a6a9be73b9343afa4f8a4258d19d9a"
     },
     {
       "name": "bob-v1",
-      "userId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d1f",
+      "hostUserId": "bob",
+      "userId": "5806da0c-4494-5623-afef-87e822ef0369",
       "keyVersion": 1,
       "encryptionPrivateKey": "b2cd0737f57742b9a7db7b29c75b3897ff2c57062efe6862dbefd29d5e9cf4a6",
-      "encryptionPublicKey": "404ae889e43f0c1e66a96ca8b90a9e1b4ccc91ab4c0c2707a7b4f84e27298843",
       "signingSeed": "1cfb732aca1da0c39f0c057c63a32bbde0a2090a55b91d500056d82991a77c47",
-      "signingPublicKey": "2dcfe4a58e2583c7613e20bfa11d3d970363427ad0dc1c9dd7b1d477fbae7ffe",
       "recoveryKey": "bdac5cfcbdcee42a9dee9b0fd6cbf59b22bdfec7b793950a37fb500d6345108a",
-      "recoverySigningSeed": "00ab5db0fa1964290aaf64d286e4a7772bf3cb62ddcec37ed74ed978d218d83d",
-      "recoverySigningPublicKey": "8a826be73a17c166108d0ed96a4f32592d54f1cdc38ce7ea1dccfed9b12f839f",
-      "keysDigest": "079c1ccaea95b270cc5b7628800434cc9dbdee6a6f35f1ba5f9086c1c532f3ce"
+      "recoverySigningSeed": "8f6c54d82d6989454fe37b1c8fa2fe71f7c2712281a31e9a936590e69024f4d9",
+      "encryptionPublicKey": "404ae889e43f0c1e66a96ca8b90a9e1b4ccc91ab4c0c2707a7b4f84e27298843",
+      "signingPublicKey": "2dcfe4a58e2583c7613e20bfa11d3d970363427ad0dc1c9dd7b1d477fbae7ffe",
+      "recoverySigningPublicKey": "f1876ed27c2d93efe98f3435d2359f00e92c83c3ed8b7d9f4d22b015188a9b1c",
+      "keysDigest": "13bc61ce55bfc29f8cac11a9fccee303c618d95d0f6858e914e7bf1e90ae971c"
+    },
+    {
+      "name": "bob-v2",
+      "hostUserId": "bob",
+      "userId": "5806da0c-4494-5623-afef-87e822ef0369",
+      "keyVersion": 2,
+      "encryptionPrivateKey": "b5c31b8495585e4c0b8c6faf0e2aa07a7be741f6d83b02ac63cb91c5921daecf",
+      "signingSeed": "189999a7dd82286961b0d1e76953cf1511a1487766eaf0e35df1694fda0fffcb",
+      "recoveryKey": "69123fcd15ef7225a1052560b0184ea2422d0990869c065fbf29c5f4e7a18d49",
+      "recoverySigningSeed": "b53a339233c015cc549485ede332e30c57a4de48619def1a57dc4b4c98365960",
+      "encryptionPublicKey": "f03c3529db47a95a304c4a9087c8d0650ec89f49959c30526f7af457ce34fd4c",
+      "signingPublicKey": "5bb70dbe0d42e0da03d24f17ea334a4f3d3804eff7d5af19f09cab7472efff3b",
+      "recoverySigningPublicKey": "88fee601011932516ce4530a5cad7f25f66fd9d1abcb8ce25af69ac44b872ab7",
+      "keysDigest": "e4434f6c594395dbb90afc3a669c0668da131c991e7ff305934f7b5f8f060cac"
+    },
+    {
+      "name": "bob-v3",
+      "hostUserId": "bob",
+      "userId": "5806da0c-4494-5623-afef-87e822ef0369",
+      "keyVersion": 3,
+      "encryptionPrivateKey": "88a0a467af240718d3577487f679defb46dfa3a989d9a69ed9c3f35e6dffd986",
+      "signingSeed": "6aed7626d4bfa5d823848bf5183816ff1c755a31a9723bcabf0fd4583020d4d6",
+      "recoveryKey": "08b5967a4696a0f57319c593bb6d985ccc7ec716be3a6bf64cc3b0d8ca9aeac0",
+      "recoverySigningSeed": "e956809fd2f92d3fd3847557f36c0e599839aa9dc5c0934ed8ccd08c6f3ba1da",
+      "encryptionPublicKey": "fa2a725fd3720089070a3f025e44615e8a9b261c568ca667a5d1be5188984134",
+      "signingPublicKey": "5589afa188f50a6d5c5a4355b403953af20e44e3ad816f26bcf0bf944798c893",
+      "recoverySigningPublicKey": "9543affd6407af7fa7955fc1a2e7bdb99fff180cb198bca8f7e7037424125a20",
+      "keysDigest": "5460212819feecb210fdefe54bcc7184611be2585a7c442430f528c7f8d17791"
     },
     {
       "name": "carol-v1",
-      "userId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d2a",
+      "hostUserId": "carol",
+      "userId": "54ac5e85-d673-5354-91f6-9bdd29418c4d",
       "keyVersion": 1,
       "encryptionPrivateKey": "dc9d572da9d4a0577522452e639d0b185c0a1cfb2f66dc58fdac17943d4312fc",
-      "encryptionPublicKey": "3547fb8160b0c14b9875084fa0afd083b4ee5380dbf639dac9ece834e0ca9a4e",
       "signingSeed": "7ce84f046b8dc5be03c25c7cf069c387e8e16ade0b2294cfcaa7fccdf7e6987c",
-      "signingPublicKey": "92df670cc564c69e6657424f542f746e98c4da08dbc153a053814667983e92a3",
       "recoveryKey": "a09880bcf505031ad69bd4fd7e4b98b00914220a6c29c1dfeb5fd0d0cbb3fa68",
-      "recoverySigningSeed": "510a00be708bb73ade1b63fe9bb129c4d0ca3b1bf8c4b86dad8deb3d22541473",
-      "recoverySigningPublicKey": "f28bbe234acc0d7ec1a59e9d7ab2814fb0d7c55712d0ba820fede8381a1151bb",
-      "keysDigest": "e06251318400f3504a65506235a5c0be2fc0b989c8ba431a08a9cb7ae36b733a"
+      "recoverySigningSeed": "0368a803ec9a1753d86977a59cb4c3c0375a2f940ee50e7507fb5832661bfdff",
+      "encryptionPublicKey": "3547fb8160b0c14b9875084fa0afd083b4ee5380dbf639dac9ece834e0ca9a4e",
+      "signingPublicKey": "92df670cc564c69e6657424f542f746e98c4da08dbc153a053814667983e92a3",
+      "recoverySigningPublicKey": "105089a8bfe37ab774fb47c096334f94f0c85b94ee3e1801481b5db842a55725",
+      "keysDigest": "987ef63c12f4ee6761a2540301dcc79aa72c691a70a41d624f62c7b3c200d0a6"
     },
     {
       "name": "dave-v1",
-      "userId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d3b",
+      "hostUserId": "dave",
+      "userId": "de2e478e-d8b8-597b-b504-6106f3fdb543",
       "keyVersion": 1,
       "encryptionPrivateKey": "53a4a6fc6916b17a5a8b6c064015722a2d0f5222043f60c2bd254eda98cdcf0a",
-      "encryptionPublicKey": "5460e2617c2036b9eb86f3e9bc299416274ec5c380ccae41447859f438db822f",
       "signingSeed": "9747a2b66cacd9d05c28923c6a9b6c2ec41633768cdcdae5ba909a79e51539e7",
-      "signingPublicKey": "3f55a979359dc4aa5f077f4a1e52177b61c76e87a7043af0260158d6a9600a78",
       "recoveryKey": "20811e6ec5301de933aeb50bc5ca1cc5ac869320424a38cf36e861707b1064e6",
-      "recoverySigningSeed": "71e243a8c3feda1b08917177a188c0f34b0872f6eb00dd51a39c59a3a4d8b7a5",
-      "recoverySigningPublicKey": "213c75376ab72e1d5a9dcb86384ea148182807ed3821cba714105dcd696cebc3",
-      "keysDigest": "1ea41805a73e51a30e1eba11e2347da707ecf5b3ae9b67d38932aa93154f4444"
+      "recoverySigningSeed": "dfe835a9cfab0f430e79453c19f81dd45e93e77de9035bb6fa0696a577e6f6fb",
+      "encryptionPublicKey": "5460e2617c2036b9eb86f3e9bc299416274ec5c380ccae41447859f438db822f",
+      "signingPublicKey": "3f55a979359dc4aa5f077f4a1e52177b61c76e87a7043af0260158d6a9600a78",
+      "recoverySigningPublicKey": "eabb51215898c84ec8df1827024755e4cb3b267d2cfcfc5b3465a04524f9a625",
+      "keysDigest": "7dc410ad81589b32841c71b215aeee2f0f816d075e7b9c343b16d7f8eb9232bc"
+    },
+    {
+      "name": "erin-v1",
+      "hostUserId": "erin",
+      "userId": "87ccb1d8-5ac3-57d9-8027-a6d2286b647d",
+      "keyVersion": 1,
+      "encryptionPrivateKey": "54181a5c5e1eca773058759e4e3db8993e660e179ec8f2fb92462336d00fe6f7",
+      "signingSeed": "625c9bf5f951700a83be6691d0e5968e9c103e98b4bea50b94abbf304075cb9b",
+      "recoveryKey": "ad1f02664320ce5d0aed301bea75db3c006807740bc701eb43bf32069abe9042",
+      "recoverySigningSeed": "775d59737c558b9c8831e75dc9fa02910f0143529a1e7c82f3a6b91d12278226",
+      "encryptionPublicKey": "0adbc38eb27795dde1a6f1b99e9ccdff4eb157aac3434cb1327fc50d3f5fca0b",
+      "signingPublicKey": "cfe2b013211bc23446f5108c1ce3cf2714d1bf91f5e07f63f8443ba372a662d0",
+      "recoverySigningPublicKey": "c0be600ea002eaaea961992b272daaa980b0fd3bdc4e118efa97aa36caf816db",
+      "keysDigest": "ee65a0b0cfb36bcbaf9f8a9036a469a0fd65b029ed3e13caf15636a0dac73031"
     }
   ],
   "statements": [
     {
-      "userId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e",
+      "userId": "36231350-c1f4-5eaf-ad19-97af31f3a03d",
       "keyVersion": 1,
-      "keysDigest": "8531bd1439be6b680f509e26088cb811762da4845d26a0e7654e9b54a49a0850",
-      "previousKeysDigest": "0000000000000000000000000000000000000000000000000000000000000000",
+      "keysDigest": "8b0c1b0ef14f1e8041c3793f8cd79b3010edb041af436a6a84f89bcc983cf3e6",
       "fields": [
         {
           "type": "label",
@@ -83,7 +129,7 @@
         },
         {
           "type": "uuid",
-          "value": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e"
+          "value": "36231350-c1f4-5eaf-ad19-97af31f3a03d"
         },
         {
           "type": "u32",
@@ -91,21 +137,21 @@
         },
         {
           "type": "digest32",
-          "value": "8531bd1439be6b680f509e26088cb811762da4845d26a0e7654e9b54a49a0850"
+          "value": "8b0c1b0ef14f1e8041c3793f8cd79b3010edb041af436a6a84f89bcc983cf3e6"
         },
         {
           "type": "digest32",
           "value": "0000000000000000000000000000000000000000000000000000000000000000"
         }
       ],
-      "message": "0016636c6f616b2f76312f6b65792d73746174656d656e740192f5a47c3e7b1a9d2e5f6a7b8c9d0e000000018531bd1439be6b680f509e26088cb811762da4845d26a0e7654e9b54a49a08500000000000000000000000000000000000000000000000000000000000000000",
-      "signature": "01d5661cac358d8990c26960fc1a6666329e625f2a517cd8ba24efda29c104bbc002172fd4ce0eb67b94dfff07da8462926210b16600f04305fec2eb83569d3e0c"
+      "message": "0016636c6f616b2f76312f6b65792d73746174656d656e7436231350c1f45eafad1997af31f3a03d000000018b0c1b0ef14f1e8041c3793f8cd79b3010edb041af436a6a84f89bcc983cf3e60000000000000000000000000000000000000000000000000000000000000000",
+      "signature": "01e67155ae1ca80b38ecd5863a68772918f2533db7eadc14edb63a67e4e1970899e52795f9e769b720b16f998eae80f295b8bac6f15f73a6283f3985b8ef0f670b"
     },
     {
-      "userId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e",
+      "userId": "36231350-c1f4-5eaf-ad19-97af31f3a03d",
       "keyVersion": 2,
-      "keysDigest": "24f27d24d80a37e2aee729da278e3240f04a6bf2cd5a36820ce31dd154f9d982",
-      "previousKeysDigest": "8531bd1439be6b680f509e26088cb811762da4845d26a0e7654e9b54a49a0850",
+      "keysDigest": "14f6a8cf12a759f60fb4202a63d8f7de38a6a9be73b9343afa4f8a4258d19d9a",
+      "previousKeysDigest": "8b0c1b0ef14f1e8041c3793f8cd79b3010edb041af436a6a84f89bcc983cf3e6",
       "fields": [
         {
           "type": "label",
@@ -113,7 +159,7 @@
         },
         {
           "type": "uuid",
-          "value": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e"
+          "value": "36231350-c1f4-5eaf-ad19-97af31f3a03d"
         },
         {
           "type": "u32",
@@ -121,22 +167,21 @@
         },
         {
           "type": "digest32",
-          "value": "24f27d24d80a37e2aee729da278e3240f04a6bf2cd5a36820ce31dd154f9d982"
+          "value": "14f6a8cf12a759f60fb4202a63d8f7de38a6a9be73b9343afa4f8a4258d19d9a"
         },
         {
           "type": "digest32",
-          "value": "8531bd1439be6b680f509e26088cb811762da4845d26a0e7654e9b54a49a0850"
+          "value": "8b0c1b0ef14f1e8041c3793f8cd79b3010edb041af436a6a84f89bcc983cf3e6"
         }
       ],
-      "message": "0016636c6f616b2f76312f6b65792d73746174656d656e740192f5a47c3e7b1a9d2e5f6a7b8c9d0e0000000224f27d24d80a37e2aee729da278e3240f04a6bf2cd5a36820ce31dd154f9d9828531bd1439be6b680f509e26088cb811762da4845d26a0e7654e9b54a49a0850",
-      "signature": "014cb4758f11705ea40a769fef969d2ca9003bbced4f567361df4e655d215620a69f1dee654cf965fe36c966a3cfbfcecc6f40bf12ed6b99a8f9e3130a71615f03",
-      "recoverySignature": "01cc4c5ed20fc62a547a095b873f3665fabbfc9db98d7be1a56489cedad0f4b965a3ed6fa9b82db946d4de6d36a0a95aa9c014b10e7a8c6de963208a6c5df05a0c"
+      "message": "0016636c6f616b2f76312f6b65792d73746174656d656e7436231350c1f45eafad1997af31f3a03d0000000214f6a8cf12a759f60fb4202a63d8f7de38a6a9be73b9343afa4f8a4258d19d9a8b0c1b0ef14f1e8041c3793f8cd79b3010edb041af436a6a84f89bcc983cf3e6",
+      "signature": "01ccde12232c9e1073568d85d14e23006641c25690d005d9deb5e4f75d7cd8a4ea0cc8d3ff120d1c5eebd11e7686b4b6111d4068d3fb8969d0595b8bd12218fa0a",
+      "recoverySignature": "01aa24fc2fe6e727c49f882d92616aca7bdc5120ad11f64f33b24abbbf2cb90503232f652299471f771f4bf5b84432d7e0fe0e43a8846e2389c0b681d9a2409305"
     },
     {
-      "userId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d1f",
+      "userId": "5806da0c-4494-5623-afef-87e822ef0369",
       "keyVersion": 1,
-      "keysDigest": "079c1ccaea95b270cc5b7628800434cc9dbdee6a6f35f1ba5f9086c1c532f3ce",
-      "previousKeysDigest": "0000000000000000000000000000000000000000000000000000000000000000",
+      "keysDigest": "13bc61ce55bfc29f8cac11a9fccee303c618d95d0f6858e914e7bf1e90ae971c",
       "fields": [
         {
           "type": "label",
@@ -144,7 +189,7 @@
         },
         {
           "type": "uuid",
-          "value": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d1f"
+          "value": "5806da0c-4494-5623-afef-87e822ef0369"
         },
         {
           "type": "u32",
@@ -152,21 +197,21 @@
         },
         {
           "type": "digest32",
-          "value": "079c1ccaea95b270cc5b7628800434cc9dbdee6a6f35f1ba5f9086c1c532f3ce"
+          "value": "13bc61ce55bfc29f8cac11a9fccee303c618d95d0f6858e914e7bf1e90ae971c"
         },
         {
           "type": "digest32",
           "value": "0000000000000000000000000000000000000000000000000000000000000000"
         }
       ],
-      "message": "0016636c6f616b2f76312f6b65792d73746174656d656e740192f5a47c3e7b1a9d2e5f6a7b8c9d1f00000001079c1ccaea95b270cc5b7628800434cc9dbdee6a6f35f1ba5f9086c1c532f3ce0000000000000000000000000000000000000000000000000000000000000000",
-      "signature": "015370084df68babe096393d45a782cc8d3592ce869d854bb692bba46748c72dac4847ba93ebb6a3959509f23e0b312c6a0ca403e5e859d49c337657cfa8ec1d06"
+      "message": "0016636c6f616b2f76312f6b65792d73746174656d656e745806da0c44945623afef87e822ef03690000000113bc61ce55bfc29f8cac11a9fccee303c618d95d0f6858e914e7bf1e90ae971c0000000000000000000000000000000000000000000000000000000000000000",
+      "signature": "01b2e8ce79ff45e6bc63abe0c32e4559dbfc8cb0a888a5f840551d781f8b24381e5d93935e4284a3009baea334607e5d91cd3e80a57fe1ab3307e9884496766c0c"
     },
     {
-      "userId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d2a",
-      "keyVersion": 1,
-      "keysDigest": "e06251318400f3504a65506235a5c0be2fc0b989c8ba431a08a9cb7ae36b733a",
-      "previousKeysDigest": "0000000000000000000000000000000000000000000000000000000000000000",
+      "userId": "5806da0c-4494-5623-afef-87e822ef0369",
+      "keyVersion": 2,
+      "keysDigest": "e4434f6c594395dbb90afc3a669c0668da131c991e7ff305934f7b5f8f060cac",
+      "previousKeysDigest": "13bc61ce55bfc29f8cac11a9fccee303c618d95d0f6858e914e7bf1e90ae971c",
       "fields": [
         {
           "type": "label",
@@ -174,29 +219,30 @@
         },
         {
           "type": "uuid",
-          "value": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d2a"
+          "value": "5806da0c-4494-5623-afef-87e822ef0369"
         },
         {
           "type": "u32",
-          "value": 1
+          "value": 2
         },
         {
           "type": "digest32",
-          "value": "e06251318400f3504a65506235a5c0be2fc0b989c8ba431a08a9cb7ae36b733a"
+          "value": "e4434f6c594395dbb90afc3a669c0668da131c991e7ff305934f7b5f8f060cac"
         },
         {
           "type": "digest32",
-          "value": "0000000000000000000000000000000000000000000000000000000000000000"
+          "value": "13bc61ce55bfc29f8cac11a9fccee303c618d95d0f6858e914e7bf1e90ae971c"
         }
       ],
-      "message": "0016636c6f616b2f76312f6b65792d73746174656d656e740192f5a47c3e7b1a9d2e5f6a7b8c9d2a00000001e06251318400f3504a65506235a5c0be2fc0b989c8ba431a08a9cb7ae36b733a0000000000000000000000000000000000000000000000000000000000000000",
-      "signature": "01c7d351f49dbd035f294d14b9a8676bc450ef44d9dcbc0f0cf11e8e9f58ecec3db2bf0711a5af1a0b6e913d30614566124b42bd230f3ece465bbadfd9ff28060d"
+      "message": "0016636c6f616b2f76312f6b65792d73746174656d656e745806da0c44945623afef87e822ef036900000002e4434f6c594395dbb90afc3a669c0668da131c991e7ff305934f7b5f8f060cac13bc61ce55bfc29f8cac11a9fccee303c618d95d0f6858e914e7bf1e90ae971c",
+      "signature": "0137ebd7f143f3a732803c2624a87ea11f9eca67723b8c305d1ed2630f2b1fa86bb2fefc480b118bbfdaf7c0979dbfd8774220a588ed35ec1fab7986a6ffdf0708",
+      "recoverySignature": "0140cd59c3bddae2c67545ac024bbd250f36275bea2125ddc94096777c3417bd96d46dda33ac75b565629b6670048d8495e3563c977ae29ad79ce47254699ffc0d"
     },
     {
-      "userId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d3b",
-      "keyVersion": 1,
-      "keysDigest": "1ea41805a73e51a30e1eba11e2347da707ecf5b3ae9b67d38932aa93154f4444",
-      "previousKeysDigest": "0000000000000000000000000000000000000000000000000000000000000000",
+      "userId": "5806da0c-4494-5623-afef-87e822ef0369",
+      "keyVersion": 3,
+      "keysDigest": "5460212819feecb210fdefe54bcc7184611be2585a7c442430f528c7f8d17791",
+      "previousKeysDigest": "e4434f6c594395dbb90afc3a669c0668da131c991e7ff305934f7b5f8f060cac",
       "fields": [
         {
           "type": "label",
@@ -204,7 +250,37 @@
         },
         {
           "type": "uuid",
-          "value": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d3b"
+          "value": "5806da0c-4494-5623-afef-87e822ef0369"
+        },
+        {
+          "type": "u32",
+          "value": 3
+        },
+        {
+          "type": "digest32",
+          "value": "5460212819feecb210fdefe54bcc7184611be2585a7c442430f528c7f8d17791"
+        },
+        {
+          "type": "digest32",
+          "value": "e4434f6c594395dbb90afc3a669c0668da131c991e7ff305934f7b5f8f060cac"
+        }
+      ],
+      "message": "0016636c6f616b2f76312f6b65792d73746174656d656e745806da0c44945623afef87e822ef0369000000035460212819feecb210fdefe54bcc7184611be2585a7c442430f528c7f8d17791e4434f6c594395dbb90afc3a669c0668da131c991e7ff305934f7b5f8f060cac",
+      "signature": "01e8e86eac185474836186e19b389252c81f444a3b2cb66c14f2e2464cfec6d89816c59a8cd198ba698d5cc9154909abab011ae634db6de26e60672d22b8178c05",
+      "recoverySignature": "0101d9340ad2c0baf3d256813f2fa73cd1e912a244f76ebe915d4706bbc5cf3a5352c641fa900b641f74146e8f5cad5f905a65846451317f07a15cadd8a228a807"
+    },
+    {
+      "userId": "54ac5e85-d673-5354-91f6-9bdd29418c4d",
+      "keyVersion": 1,
+      "keysDigest": "987ef63c12f4ee6761a2540301dcc79aa72c691a70a41d624f62c7b3c200d0a6",
+      "fields": [
+        {
+          "type": "label",
+          "value": "cloak/v1/key-statement"
+        },
+        {
+          "type": "uuid",
+          "value": "54ac5e85-d673-5354-91f6-9bdd29418c4d"
         },
         {
           "type": "u32",
@@ -212,25 +288,83 @@
         },
         {
           "type": "digest32",
-          "value": "1ea41805a73e51a30e1eba11e2347da707ecf5b3ae9b67d38932aa93154f4444"
+          "value": "987ef63c12f4ee6761a2540301dcc79aa72c691a70a41d624f62c7b3c200d0a6"
         },
         {
           "type": "digest32",
           "value": "0000000000000000000000000000000000000000000000000000000000000000"
         }
       ],
-      "message": "0016636c6f616b2f76312f6b65792d73746174656d656e740192f5a47c3e7b1a9d2e5f6a7b8c9d3b000000011ea41805a73e51a30e1eba11e2347da707ecf5b3ae9b67d38932aa93154f44440000000000000000000000000000000000000000000000000000000000000000",
-      "signature": "01dbb74c5e9e9b0b4eda4b8a945a04bae0f206781d47680f202e0e3a14609cdacd78693208a5567e9c0c08f03675766ba5d928a0fd1d5d85649ade4d2ac2a87c08"
+      "message": "0016636c6f616b2f76312f6b65792d73746174656d656e7454ac5e85d673535491f69bdd29418c4d00000001987ef63c12f4ee6761a2540301dcc79aa72c691a70a41d624f62c7b3c200d0a60000000000000000000000000000000000000000000000000000000000000000",
+      "signature": "01b8b80009e257303d74e145f68929a3ae4f6c86c743bc12967bd4c1b561a2bd694d4add7f0c261dd53a4daa24026d60875eb76909027476e294b92ef062c4d505"
+    },
+    {
+      "userId": "de2e478e-d8b8-597b-b504-6106f3fdb543",
+      "keyVersion": 1,
+      "keysDigest": "7dc410ad81589b32841c71b215aeee2f0f816d075e7b9c343b16d7f8eb9232bc",
+      "fields": [
+        {
+          "type": "label",
+          "value": "cloak/v1/key-statement"
+        },
+        {
+          "type": "uuid",
+          "value": "de2e478e-d8b8-597b-b504-6106f3fdb543"
+        },
+        {
+          "type": "u32",
+          "value": 1
+        },
+        {
+          "type": "digest32",
+          "value": "7dc410ad81589b32841c71b215aeee2f0f816d075e7b9c343b16d7f8eb9232bc"
+        },
+        {
+          "type": "digest32",
+          "value": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "message": "0016636c6f616b2f76312f6b65792d73746174656d656e74de2e478ed8b8597bb5046106f3fdb543000000017dc410ad81589b32841c71b215aeee2f0f816d075e7b9c343b16d7f8eb9232bc0000000000000000000000000000000000000000000000000000000000000000",
+      "signature": "0199734f2dc66e0bb1bdc81e7940e394f3b2490e7c5bf355921a09a5e100b9e0283124a45a8854f6f620ce3a46085ec4bbd5f5ba19fb2f43541c85c329f9057603"
+    },
+    {
+      "userId": "87ccb1d8-5ac3-57d9-8027-a6d2286b647d",
+      "keyVersion": 1,
+      "keysDigest": "ee65a0b0cfb36bcbaf9f8a9036a469a0fd65b029ed3e13caf15636a0dac73031",
+      "fields": [
+        {
+          "type": "label",
+          "value": "cloak/v1/key-statement"
+        },
+        {
+          "type": "uuid",
+          "value": "87ccb1d8-5ac3-57d9-8027-a6d2286b647d"
+        },
+        {
+          "type": "u32",
+          "value": 1
+        },
+        {
+          "type": "digest32",
+          "value": "ee65a0b0cfb36bcbaf9f8a9036a469a0fd65b029ed3e13caf15636a0dac73031"
+        },
+        {
+          "type": "digest32",
+          "value": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "message": "0016636c6f616b2f76312f6b65792d73746174656d656e7487ccb1d85ac357d98027a6d2286b647d00000001ee65a0b0cfb36bcbaf9f8a9036a469a0fd65b029ed3e13caf15636a0dac730310000000000000000000000000000000000000000000000000000000000000000",
+      "signature": "018d3dfc40444175a2cc651ac17df95c39621b1c069cd53bfdd595c6cb9118ef145d70cfa18a622129490b02a0b9dfb19044f25f87303fa729f63149279eb90a0e"
     }
   ],
-  "negatives": [
+  "statementNegatives": [
     {
-      "name": "recovery-signature-by-new-recovery-key",
+      "name": "signed-by-another-key",
+      "identity": "alice-v1",
       "statement": {
-        "userId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e",
-        "keyVersion": 2,
-        "keysDigest": "24f27d24d80a37e2aee729da278e3240f04a6bf2cd5a36820ce31dd154f9d982",
-        "previousKeysDigest": "8531bd1439be6b680f509e26088cb811762da4845d26a0e7654e9b54a49a0850",
+        "userId": "36231350-c1f4-5eaf-ad19-97af31f3a03d",
+        "keyVersion": 1,
+        "keysDigest": "8b0c1b0ef14f1e8041c3793f8cd79b3010edb041af436a6a84f89bcc983cf3e6",
         "fields": [
           {
             "type": "label",
@@ -238,34 +372,35 @@
           },
           {
             "type": "uuid",
-            "value": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e"
+            "value": "36231350-c1f4-5eaf-ad19-97af31f3a03d"
           },
           {
             "type": "u32",
-            "value": 2
+            "value": 1
           },
           {
             "type": "digest32",
-            "value": "24f27d24d80a37e2aee729da278e3240f04a6bf2cd5a36820ce31dd154f9d982"
+            "value": "8b0c1b0ef14f1e8041c3793f8cd79b3010edb041af436a6a84f89bcc983cf3e6"
           },
           {
             "type": "digest32",
-            "value": "8531bd1439be6b680f509e26088cb811762da4845d26a0e7654e9b54a49a0850"
+            "value": "0000000000000000000000000000000000000000000000000000000000000000"
           }
         ],
-        "message": "0016636c6f616b2f76312f6b65792d73746174656d656e740192f5a47c3e7b1a9d2e5f6a7b8c9d0e0000000224f27d24d80a37e2aee729da278e3240f04a6bf2cd5a36820ce31dd154f9d9828531bd1439be6b680f509e26088cb811762da4845d26a0e7654e9b54a49a0850",
-        "signature": "014cb4758f11705ea40a769fef969d2ca9003bbced4f567361df4e655d215620a69f1dee654cf965fe36c966a3cfbfcecc6f40bf12ed6b99a8f9e3130a71615f03",
-        "recoverySignature": "01684e56fda055c924bfaa6019c8d56bac6c0cd896f81bf3dcea0f4d7df8ac47ec9adfdf4f865d536bd9c0a72e520e08ce5c362fa0ca1798095b7c00bbe51f8b05"
+        "message": "0016636c6f616b2f76312f6b65792d73746174656d656e7436231350c1f45eafad1997af31f3a03d000000018b0c1b0ef14f1e8041c3793f8cd79b3010edb041af436a6a84f89bcc983cf3e60000000000000000000000000000000000000000000000000000000000000000",
+        "signature": "018022c991ba545bfca5a804f18359ed0fa2c502ba864fe8faea938fd83267ce55448fd5093bfc42062ef56e1e296bb53cc1eb19eed08ab81f881c08e778c62f05"
       },
       "reason": "bad_statement"
     },
     {
-      "name": "recovery-signature-by-old-signing-key",
+      "name": "recovery-signature-by-the-new-recovery-key",
+      "identity": "alice-v2",
+      "previous": "alice-v1",
       "statement": {
-        "userId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e",
+        "userId": "36231350-c1f4-5eaf-ad19-97af31f3a03d",
         "keyVersion": 2,
-        "keysDigest": "24f27d24d80a37e2aee729da278e3240f04a6bf2cd5a36820ce31dd154f9d982",
-        "previousKeysDigest": "8531bd1439be6b680f509e26088cb811762da4845d26a0e7654e9b54a49a0850",
+        "keysDigest": "14f6a8cf12a759f60fb4202a63d8f7de38a6a9be73b9343afa4f8a4258d19d9a",
+        "previousKeysDigest": "8b0c1b0ef14f1e8041c3793f8cd79b3010edb041af436a6a84f89bcc983cf3e6",
         "fields": [
           {
             "type": "label",
@@ -273,7 +408,7 @@
           },
           {
             "type": "uuid",
-            "value": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e"
+            "value": "36231350-c1f4-5eaf-ad19-97af31f3a03d"
           },
           {
             "type": "u32",
@@ -281,26 +416,65 @@
           },
           {
             "type": "digest32",
-            "value": "24f27d24d80a37e2aee729da278e3240f04a6bf2cd5a36820ce31dd154f9d982"
+            "value": "14f6a8cf12a759f60fb4202a63d8f7de38a6a9be73b9343afa4f8a4258d19d9a"
           },
           {
             "type": "digest32",
-            "value": "8531bd1439be6b680f509e26088cb811762da4845d26a0e7654e9b54a49a0850"
+            "value": "8b0c1b0ef14f1e8041c3793f8cd79b3010edb041af436a6a84f89bcc983cf3e6"
           }
         ],
-        "message": "0016636c6f616b2f76312f6b65792d73746174656d656e740192f5a47c3e7b1a9d2e5f6a7b8c9d0e0000000224f27d24d80a37e2aee729da278e3240f04a6bf2cd5a36820ce31dd154f9d9828531bd1439be6b680f509e26088cb811762da4845d26a0e7654e9b54a49a0850",
-        "signature": "014cb4758f11705ea40a769fef969d2ca9003bbced4f567361df4e655d215620a69f1dee654cf965fe36c966a3cfbfcecc6f40bf12ed6b99a8f9e3130a71615f03",
-        "recoverySignature": "0145b795494924ab098a8e3158f564359bc575625509a8777395868a90f152841b07b77577d909a8ec9b2c9f8c9c461df6a81ef8e6b98229879b5e99b80addbd00"
+        "message": "0016636c6f616b2f76312f6b65792d73746174656d656e7436231350c1f45eafad1997af31f3a03d0000000214f6a8cf12a759f60fb4202a63d8f7de38a6a9be73b9343afa4f8a4258d19d9a8b0c1b0ef14f1e8041c3793f8cd79b3010edb041af436a6a84f89bcc983cf3e6",
+        "signature": "01ccde12232c9e1073568d85d14e23006641c25690d005d9deb5e4f75d7cd8a4ea0cc8d3ff120d1c5eebd11e7686b4b6111d4068d3fb8969d0595b8bd12218fa0a",
+        "recoverySignature": "0163d91ad957d1b1fa6545550d13996ad15d66ced22d81ca934abce182b363e62a14e3212425aa907f412c2f310393edaa4873596639c4734212ab1bd6fd8e4c0f"
+      },
+      "reason": "bad_statement"
+    },
+    {
+      "name": "recovery-signature-by-the-old-signing-key",
+      "identity": "alice-v2",
+      "previous": "alice-v1",
+      "statement": {
+        "userId": "36231350-c1f4-5eaf-ad19-97af31f3a03d",
+        "keyVersion": 2,
+        "keysDigest": "14f6a8cf12a759f60fb4202a63d8f7de38a6a9be73b9343afa4f8a4258d19d9a",
+        "previousKeysDigest": "8b0c1b0ef14f1e8041c3793f8cd79b3010edb041af436a6a84f89bcc983cf3e6",
+        "fields": [
+          {
+            "type": "label",
+            "value": "cloak/v1/key-statement"
+          },
+          {
+            "type": "uuid",
+            "value": "36231350-c1f4-5eaf-ad19-97af31f3a03d"
+          },
+          {
+            "type": "u32",
+            "value": 2
+          },
+          {
+            "type": "digest32",
+            "value": "14f6a8cf12a759f60fb4202a63d8f7de38a6a9be73b9343afa4f8a4258d19d9a"
+          },
+          {
+            "type": "digest32",
+            "value": "8b0c1b0ef14f1e8041c3793f8cd79b3010edb041af436a6a84f89bcc983cf3e6"
+          }
+        ],
+        "message": "0016636c6f616b2f76312f6b65792d73746174656d656e7436231350c1f45eafad1997af31f3a03d0000000214f6a8cf12a759f60fb4202a63d8f7de38a6a9be73b9343afa4f8a4258d19d9a8b0c1b0ef14f1e8041c3793f8cd79b3010edb041af436a6a84f89bcc983cf3e6",
+        "signature": "01ccde12232c9e1073568d85d14e23006641c25690d005d9deb5e4f75d7cd8a4ea0cc8d3ff120d1c5eebd11e7686b4b6111d4068d3fb8969d0595b8bd12218fa0a",
+        "recoverySignature": "016046573c0534a2565adf5a6d12b6fab93ead8dc5b1c0094e9356174b68c8321d1db93f68eafdb944d65c97f5d8b1072f2e70048f3e7bd46e0d7119653233a30f"
       },
       "reason": "bad_statement"
     },
     {
       "name": "no-recovery-signature",
+      "identity": "alice-v2",
+      "previous": "alice-v1",
       "statement": {
-        "userId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e",
+        "userId": "36231350-c1f4-5eaf-ad19-97af31f3a03d",
         "keyVersion": 2,
-        "keysDigest": "24f27d24d80a37e2aee729da278e3240f04a6bf2cd5a36820ce31dd154f9d982",
-        "previousKeysDigest": "8531bd1439be6b680f509e26088cb811762da4845d26a0e7654e9b54a49a0850",
+        "keysDigest": "14f6a8cf12a759f60fb4202a63d8f7de38a6a9be73b9343afa4f8a4258d19d9a",
+        "previousKeysDigest": "8b0c1b0ef14f1e8041c3793f8cd79b3010edb041af436a6a84f89bcc983cf3e6",
         "fields": [
           {
             "type": "label",
@@ -308,7 +482,7 @@
           },
           {
             "type": "uuid",
-            "value": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e"
+            "value": "36231350-c1f4-5eaf-ad19-97af31f3a03d"
           },
           {
             "type": "u32",
@@ -316,22 +490,205 @@
           },
           {
             "type": "digest32",
-            "value": "24f27d24d80a37e2aee729da278e3240f04a6bf2cd5a36820ce31dd154f9d982"
+            "value": "14f6a8cf12a759f60fb4202a63d8f7de38a6a9be73b9343afa4f8a4258d19d9a"
           },
           {
             "type": "digest32",
-            "value": "8531bd1439be6b680f509e26088cb811762da4845d26a0e7654e9b54a49a0850"
+            "value": "8b0c1b0ef14f1e8041c3793f8cd79b3010edb041af436a6a84f89bcc983cf3e6"
           }
         ],
-        "message": "0016636c6f616b2f76312f6b65792d73746174656d656e740192f5a47c3e7b1a9d2e5f6a7b8c9d0e0000000224f27d24d80a37e2aee729da278e3240f04a6bf2cd5a36820ce31dd154f9d9828531bd1439be6b680f509e26088cb811762da4845d26a0e7654e9b54a49a0850",
-        "signature": "014cb4758f11705ea40a769fef969d2ca9003bbced4f567361df4e655d215620a69f1dee654cf965fe36c966a3cfbfcecc6f40bf12ed6b99a8f9e3130a71615f03"
+        "message": "0016636c6f616b2f76312f6b65792d73746174656d656e7436231350c1f45eafad1997af31f3a03d0000000214f6a8cf12a759f60fb4202a63d8f7de38a6a9be73b9343afa4f8a4258d19d9a8b0c1b0ef14f1e8041c3793f8cd79b3010edb041af436a6a84f89bcc983cf3e6",
+        "signature": "01ccde12232c9e1073568d85d14e23006641c25690d005d9deb5e4f75d7cd8a4ea0cc8d3ff120d1c5eebd11e7686b4b6111d4068d3fb8969d0595b8bd12218fa0a"
+      },
+      "reason": "bad_statement"
+    },
+    {
+      "name": "first-version-with-a-recovery-signature",
+      "identity": "alice-v1",
+      "statement": {
+        "userId": "36231350-c1f4-5eaf-ad19-97af31f3a03d",
+        "keyVersion": 1,
+        "keysDigest": "8b0c1b0ef14f1e8041c3793f8cd79b3010edb041af436a6a84f89bcc983cf3e6",
+        "fields": [
+          {
+            "type": "label",
+            "value": "cloak/v1/key-statement"
+          },
+          {
+            "type": "uuid",
+            "value": "36231350-c1f4-5eaf-ad19-97af31f3a03d"
+          },
+          {
+            "type": "u32",
+            "value": 1
+          },
+          {
+            "type": "digest32",
+            "value": "8b0c1b0ef14f1e8041c3793f8cd79b3010edb041af436a6a84f89bcc983cf3e6"
+          },
+          {
+            "type": "digest32",
+            "value": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        ],
+        "message": "0016636c6f616b2f76312f6b65792d73746174656d656e7436231350c1f45eafad1997af31f3a03d000000018b0c1b0ef14f1e8041c3793f8cd79b3010edb041af436a6a84f89bcc983cf3e60000000000000000000000000000000000000000000000000000000000000000",
+        "signature": "01e67155ae1ca80b38ecd5863a68772918f2533db7eadc14edb63a67e4e1970899e52795f9e769b720b16f998eae80f295b8bac6f15f73a6283f3985b8ef0f670b",
+        "recoverySignature": "01ee9f81ebd6db0d8d4857f88ffc509e749903f584da7147dd754275433755ca42b5d9b6977e6c24c194d7024aec54b0697174c992ca9ff0e748649c01f0ae9904"
+      },
+      "reason": "bad_statement"
+    },
+    {
+      "name": "follows-another-version",
+      "identity": "alice-v2",
+      "previous": "alice-v1",
+      "statement": {
+        "userId": "36231350-c1f4-5eaf-ad19-97af31f3a03d",
+        "keyVersion": 2,
+        "keysDigest": "14f6a8cf12a759f60fb4202a63d8f7de38a6a9be73b9343afa4f8a4258d19d9a",
+        "previousKeysDigest": "13bc61ce55bfc29f8cac11a9fccee303c618d95d0f6858e914e7bf1e90ae971c",
+        "fields": [
+          {
+            "type": "label",
+            "value": "cloak/v1/key-statement"
+          },
+          {
+            "type": "uuid",
+            "value": "36231350-c1f4-5eaf-ad19-97af31f3a03d"
+          },
+          {
+            "type": "u32",
+            "value": 2
+          },
+          {
+            "type": "digest32",
+            "value": "14f6a8cf12a759f60fb4202a63d8f7de38a6a9be73b9343afa4f8a4258d19d9a"
+          },
+          {
+            "type": "digest32",
+            "value": "13bc61ce55bfc29f8cac11a9fccee303c618d95d0f6858e914e7bf1e90ae971c"
+          }
+        ],
+        "message": "0016636c6f616b2f76312f6b65792d73746174656d656e7436231350c1f45eafad1997af31f3a03d0000000214f6a8cf12a759f60fb4202a63d8f7de38a6a9be73b9343afa4f8a4258d19d9a13bc61ce55bfc29f8cac11a9fccee303c618d95d0f6858e914e7bf1e90ae971c",
+        "signature": "01976e20a12927304a3ddb740afc3c33fb9e26d0a0f9380623e0281940bbac8793614121651f1fd3bf562e7e5b3ae538e0d1252f0e89950532d1a3405335968c02",
+        "recoverySignature": "016dc7522e1209c6373bef37e30326a07a73f0bd610ea31ab8a8f8e965ad0666684cb88207e0f8e5fc9e5ccab433c3602fa0e93ea5d6887431487eb8ab3292ab0c"
+      },
+      "reason": "bad_statement"
+    },
+    {
+      "name": "unusable-encryptionPublicKey",
+      "identity": "alice-v1",
+      "changedKeys": {
+        "encryptionPublicKey": "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800"
+      },
+      "statement": {
+        "userId": "36231350-c1f4-5eaf-ad19-97af31f3a03d",
+        "keyVersion": 1,
+        "keysDigest": "96ef2377838aae889f449a224f5b8caaa66fc668f55171c4f59f1567b37ff2f2",
+        "fields": [
+          {
+            "type": "label",
+            "value": "cloak/v1/key-statement"
+          },
+          {
+            "type": "uuid",
+            "value": "36231350-c1f4-5eaf-ad19-97af31f3a03d"
+          },
+          {
+            "type": "u32",
+            "value": 1
+          },
+          {
+            "type": "digest32",
+            "value": "96ef2377838aae889f449a224f5b8caaa66fc668f55171c4f59f1567b37ff2f2"
+          },
+          {
+            "type": "digest32",
+            "value": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        ],
+        "message": "0016636c6f616b2f76312f6b65792d73746174656d656e7436231350c1f45eafad1997af31f3a03d0000000196ef2377838aae889f449a224f5b8caaa66fc668f55171c4f59f1567b37ff2f20000000000000000000000000000000000000000000000000000000000000000",
+        "signature": "010d119734302b947ba9392e2c28df11ae1c4872160d8f62da0034f5ae280509bb7ead3526d8c64459492fbe9a4fed18a9eb2b24d6ccfb2bf7d97f5aeb01bcbf08"
+      },
+      "reason": "bad_statement"
+    },
+    {
+      "name": "unusable-signingPublicKey",
+      "identity": "alice-v1",
+      "changedKeys": {
+        "signingPublicKey": "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a"
+      },
+      "statement": {
+        "userId": "36231350-c1f4-5eaf-ad19-97af31f3a03d",
+        "keyVersion": 1,
+        "keysDigest": "d2472b67c9f3db72e175484e954a7299509fb0aa554e7406b94f7bc45debacb6",
+        "fields": [
+          {
+            "type": "label",
+            "value": "cloak/v1/key-statement"
+          },
+          {
+            "type": "uuid",
+            "value": "36231350-c1f4-5eaf-ad19-97af31f3a03d"
+          },
+          {
+            "type": "u32",
+            "value": 1
+          },
+          {
+            "type": "digest32",
+            "value": "d2472b67c9f3db72e175484e954a7299509fb0aa554e7406b94f7bc45debacb6"
+          },
+          {
+            "type": "digest32",
+            "value": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        ],
+        "message": "0016636c6f616b2f76312f6b65792d73746174656d656e7436231350c1f45eafad1997af31f3a03d00000001d2472b67c9f3db72e175484e954a7299509fb0aa554e7406b94f7bc45debacb60000000000000000000000000000000000000000000000000000000000000000",
+        "signature": "01da7bbe8f085f0ce6acf89090686806f26368221721c8f9ad1c85746f42186528b1cbf46d243c0758bdd4aab1aa489166c5c401156afa1668b68a2b25fa6e760f"
+      },
+      "reason": "bad_statement"
+    },
+    {
+      "name": "unusable-recoverySigningPublicKey",
+      "identity": "alice-v1",
+      "changedKeys": {
+        "recoverySigningPublicKey": "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a"
+      },
+      "statement": {
+        "userId": "36231350-c1f4-5eaf-ad19-97af31f3a03d",
+        "keyVersion": 1,
+        "keysDigest": "225417c8e0b82f24b87172dd2b3d31473a078871d741daee542f760ed77aabd0",
+        "fields": [
+          {
+            "type": "label",
+            "value": "cloak/v1/key-statement"
+          },
+          {
+            "type": "uuid",
+            "value": "36231350-c1f4-5eaf-ad19-97af31f3a03d"
+          },
+          {
+            "type": "u32",
+            "value": 1
+          },
+          {
+            "type": "digest32",
+            "value": "225417c8e0b82f24b87172dd2b3d31473a078871d741daee542f760ed77aabd0"
+          },
+          {
+            "type": "digest32",
+            "value": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        ],
+        "message": "0016636c6f616b2f76312f6b65792d73746174656d656e7436231350c1f45eafad1997af31f3a03d00000001225417c8e0b82f24b87172dd2b3d31473a078871d741daee542f760ed77aabd00000000000000000000000000000000000000000000000000000000000000000",
+        "signature": "0190f0d497b2cc5acc623fa8eac52e7ccc02db331e0ae9d4dd291db4bad87c2a92a33b3d15cdf812a2961bcca55b170ea04aab0dd5c6c057e0f27ea598ec68440d"
       },
       "reason": "bad_statement"
     }
   ],
   "encryptionKeys": [
     {
-      "key": "e676f99b4df540daf02f5a7c1c0eeed65a44f3236ffed351a56153d8b7e9882b",
+      "key": "7912901bcb8362aa9b0f4724995548653466675407c6ded23ef231fc2bd8682e",
       "reason": null
     },
     {
@@ -359,7 +716,7 @@
       "reason": "non_canonical_key"
     },
     {
-      "key": "e676f99b4df540daf02f5a7c1c0eeed65a44f3236ffed351a56153d8b7e988ab",
+      "key": "7912901bcb8362aa9b0f4724995548653466675407c6ded23ef231fc2bd868ae",
       "reason": "non_canonical_key"
     }
   ],
@@ -398,57 +755,27 @@
       "userId": "c51221dc-33d6-5dd1-a23e-550027823fa7"
     }
   ],
-  "nodeIds": [
-    {
-      "ownerUserId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e",
-      "homeVaultId": "0192f5a3-0000-7aaa-8bbb-0123456789ab",
-      "nodeKey": "server-1",
-      "name": "000d636c6f616b2f76312f6e6f64650192f5a300007aaa8bbb0123456789ab00087365727665722d31",
-      "nodeId": "afdd515a-cdcf-5c88-8cb2-66e7b6db2dd9"
-    },
-    {
-      "ownerUserId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e",
-      "homeVaultId": "0192f5a3-0000-7aaa-8bbb-0123456789cd",
-      "nodeKey": "server-2",
-      "name": "000d636c6f616b2f76312f6e6f64650192f5a300007aaa8bbb0123456789cd00087365727665722d32",
-      "nodeId": "6323d1e5-5f64-5c89-a9e5-ec6b8f40643f"
-    },
-    {
-      "ownerUserId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d1f",
-      "homeVaultId": "0192f5a3-0000-7aaa-8bbb-0123456789ab",
-      "nodeKey": "server-1",
-      "name": "000d636c6f616b2f76312f6e6f64650192f5a300007aaa8bbb0123456789ab00087365727665722d31",
-      "nodeId": "f5703df4-aaff-5a2c-bbfc-7a696fe8f327"
-    },
-    {
-      "ownerUserId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e",
-      "homeVaultId": "0192f5a3-0000-7aaa-8bbb-0123456789ab",
-      "nodeKey": "Ünïcødé ресурс",
-      "name": "000d636c6f616b2f76312f6e6f64650192f5a300007aaa8bbb0123456789ab0018c39c6ec3af63c3b864c3a920d180d0b5d181d183d180d181",
-      "nodeId": "cf870a43-990d-5981-b67a-746885ad92de"
-    },
-    {
-      "ownerUserId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e",
-      "homeVaultId": "0192f5a3-0000-7aaa-8bbb-0123456789ab",
-      "nodeKey": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
-      "name": "000d636c6f616b2f76312f6e6f64650192f5a300007aaa8bbb0123456789ab00ff6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
-      "nodeId": "06878689-58b8-5159-be59-1f72614d8314"
-    }
+  "refusedHostUserIds": [
+    "",
+    "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+    "a\u0000b",
+    "x\ud800",
+    "\udc00"
   ],
-  "credentials": {
+  "requests": {
     "signer": {
-      "userId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e",
+      "userId": "36231350-c1f4-5eaf-ad19-97af31f3a03d",
       "keyVersion": 2
     },
-    "change": {
-      "privateKeyBundle": "5204a24b16c8abb026951c75bdb561adae3b15f590f2f086e4fff98e71d9c5825d6b14a7ca513250e707b6063d2599fb811059ddf7d083fc4196442f328e1b6e5c203a8df65e172570cc9ed6000c829734bb113273a1f18beeebfe1b1e838bdb68a9e4ab08c7ca41e2c029e8a0b230ba9545de69894c0d4614b34b0d947cbde49848d40c0fe2e196d6cf30e698badbb3d7",
+    "credentials": {
+      "privateKeyBundle": "015204a24b16c8abb026951c75bdb561adae3b15f590f2f086e4fff98e71d9c5825d6b14a7ca513250e707b6063d2599fb811059ddf7d083fc4196442f328e1b6e5c203a8df65e172570cc9ed6000c829734bb113273a1f18beeebfe1b1e838bdb68a9e4ab08c7ca41e2c029e8a0b230ba9545de69894c0d4614b34b0d947cbde49848d40c0fe2e196d6cf30e698badbb3d743a88d9e11fb46fb577df1476e73d06c82b009e185e03c2f",
+      "credentialsVersion": 3,
       "kdf": {
         "salt": "4caed4b00d3b74c1b1cfb71c5f33107a",
         "memoryKib": 65536,
         "iterations": 3,
         "parallelism": 1
       },
-      "credentialsVersion": 3,
       "fields": [
         {
           "type": "label",
@@ -456,7 +783,7 @@
         },
         {
           "type": "uuid",
-          "value": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e"
+          "value": "36231350-c1f4-5eaf-ad19-97af31f3a03d"
         },
         {
           "type": "u32",
@@ -468,7 +795,7 @@
         },
         {
           "type": "digest32",
-          "value": "b8f4b316c4de7ee50dcd483752ed566f42fead0194589c59f82c9c7d724ad574"
+          "value": "5c3adb0079254503264408b9b1b639c70c2f063228faf047d3eca85f06f86629"
         },
         {
           "type": "digest32",
@@ -487,10 +814,10 @@
           "value": 1
         }
       ],
-      "message": "0014636c6f616b2f76312f63726564656e7469616c730192f5a47c3e7b1a9d2e5f6a7b8c9d0e0000000200000003b8f4b316c4de7ee50dcd483752ed566f42fead0194589c59f82c9c7d724ad57463a5a98b0df5b6b21f4a66c1f4c55fde8bb480930c2266dfa6a4c13067850463000100000000000301",
-      "signature": "012c06e37ddc4fc5cf3b6a8c8d11efad674155d30736f9e1f02f52b82c7f9966a90baa935714d897dc79be2b68316ff5158fccd46cdab07c9d9c2f4c0d17865a08"
+      "message": "0014636c6f616b2f76312f63726564656e7469616c7336231350c1f45eafad1997af31f3a03d00000002000000035c3adb0079254503264408b9b1b639c70c2f063228faf047d3eca85f06f8662963a5a98b0df5b6b21f4a66c1f4c55fde8bb480930c2266dfa6a4c13067850463000100000000000301",
+      "signature": "01af1122f2e3cdd3b6391b6ac1e7caf0ebe6755732f4452d5cf7939459b454cfc9f9c0bef1f350b27c5d47e7849b505325b53ddae51dc0b4537205755ef056c50e"
     },
-    "deletion": {
+    "identityDeletion": {
       "credentialsVersion": 3,
       "notAfter": 1793000000,
       "fields": [
@@ -500,7 +827,7 @@
         },
         {
           "type": "uuid",
-          "value": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e"
+          "value": "36231350-c1f4-5eaf-ad19-97af31f3a03d"
         },
         {
           "type": "u32",
@@ -515,17 +842,14 @@
           "value": "1793000000"
         }
       ],
-      "message": "001a636c6f616b2f76312f6964656e746974792d64656c6574696f6e0192f5a47c3e7b1a9d2e5f6a7b8c9d0e0000000200000003000000006adf0240",
-      "signature": "019554f4c4bc4ce77efd1fd60fb49276cb2e1bea9307a81728d18431262c39dfab1b86394918098e579aee1db2499f3f8bcdc37f7fa26179be29e5ef9f4d348107"
-    }
-  },
-  "acceptances": {
-    "signer": {
-      "userId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e",
-      "keyVersion": 2
+      "message": "001a636c6f616b2f76312f6964656e746974792d64656c6574696f6e36231350c1f45eafad1997af31f3a03d0000000200000003000000006adf0240",
+      "signature": "01b13b84a11474af76c110b5500be7ef1e4f2f41dfc7f1384062219b4ab81503cde56398401082bbfd3b74d065dee6bd92beb634ac1eda960f84bea06351312b03",
+      "recoverySignature": "0138807aed70640619c46bab548cddf4a50b569ad950c61cb99410b8a2d1992b34be08417353307240d5d5602dd94e87192517608cca8c417db548273e53251300"
     },
-    "vault": {
-      "vaultId": "0192f5a3-0000-7aaa-8bbb-0123456789ab",
+    "vaultAcceptance": {
+      "vaultId": "0192f5a3-0000-7aaa-8bbb-0123456789cd",
+      "logSeq": 19,
+      "logHeadHash": "4cbbac9e5683582db57c2fc64db996f4983c5957b0639334396427704f67ed62",
       "fields": [
         {
           "type": "label",
@@ -533,7 +857,7 @@
         },
         {
           "type": "uuid",
-          "value": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e"
+          "value": "36231350-c1f4-5eaf-ad19-97af31f3a03d"
         },
         {
           "type": "u32",
@@ -541,34 +865,47 @@
         },
         {
           "type": "uuid",
-          "value": "0192f5a3-0000-7aaa-8bbb-0123456789ab"
+          "value": "0192f5a3-0000-7aaa-8bbb-0123456789cd"
+        },
+        {
+          "type": "u64",
+          "value": "19"
+        },
+        {
+          "type": "digest32",
+          "value": "4cbbac9e5683582db57c2fc64db996f4983c5957b0639334396427704f67ed62"
         }
       ],
-      "message": "0019636c6f616b2f76312f7661756c742d616363657074616e63650192f5a47c3e7b1a9d2e5f6a7b8c9d0e000000020192f5a300007aaa8bbb0123456789ab",
-      "signature": "015ff24c0927e260f3025e2c5093418c15f40a10cc4a36313e79bdda3dc895bbfb4d206294cd832a5de5f3ac5999f145ea6e016f3c14c7c85575b711e98b26fd0b"
+      "message": "0019636c6f616b2f76312f7661756c742d616363657074616e636536231350c1f45eafad1997af31f3a03d000000020192f5a300007aaa8bbb0123456789cd00000000000000134cbbac9e5683582db57c2fc64db996f4983c5957b0639334396427704f67ed62",
+      "signature": "0125a2ab005e3612157949bc1d332e86be120f5d86f60f855350e726c8933e505afde0d5bf597dba5860930ddafffec71c5c251d643144ab91115f047a01a8ec02"
     },
-    "inviter": {
-      "inviterUserId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d1f",
+    "keyReplacement": {
+      "keysDigest": "14f6a8cf12a759f60fb4202a63d8f7de38a6a9be73b9343afa4f8a4258d19d9a",
+      "notAfter": 1793000000,
       "fields": [
         {
           "type": "label",
-          "value": "cloak/v1/inviter-acceptance"
+          "value": "cloak/v1/key-replacement"
         },
         {
           "type": "uuid",
-          "value": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e"
+          "value": "36231350-c1f4-5eaf-ad19-97af31f3a03d"
         },
         {
           "type": "u32",
           "value": 2
         },
         {
-          "type": "uuid",
-          "value": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d1f"
+          "type": "digest32",
+          "value": "14f6a8cf12a759f60fb4202a63d8f7de38a6a9be73b9343afa4f8a4258d19d9a"
+        },
+        {
+          "type": "u64",
+          "value": "1793000000"
         }
       ],
-      "message": "001b636c6f616b2f76312f696e76697465722d616363657074616e63650192f5a47c3e7b1a9d2e5f6a7b8c9d0e000000020192f5a47c3e7b1a9d2e5f6a7b8c9d1f",
-      "signature": "01a3b80dc2e033a1f7ea44db667cac8a3b43ef386b7052e946a723d2ba666ec666d1e17eeb308cb989cd892bd7a42322cc2d2952c7290596912ed9806e980d3405"
+      "message": "0018636c6f616b2f76312f6b65792d7265706c6163656d656e7436231350c1f45eafad1997af31f3a03d0000000214f6a8cf12a759f60fb4202a63d8f7de38a6a9be73b9343afa4f8a4258d19d9a000000006adf0240",
+      "signature": "01b13ef12ee8fa2dc5d4b6af28723ef42fafe23b61a2bb0fb923a70c986a31b1b6853280eb066e7bbf817f06f46f03768ebb4183a9d2c4264af6b8a01e7a61e303"
     }
   }
 }

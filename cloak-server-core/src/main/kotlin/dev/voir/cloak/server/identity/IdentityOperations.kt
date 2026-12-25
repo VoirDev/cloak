@@ -1,12 +1,12 @@
 package dev.voir.cloak.server.identity
 
+import dev.voir.cloak.server.access.StatementDeadline
 import dev.voir.cloak.server.access.Validation
 import dev.voir.cloak.server.error.CloakErrorCode
 import dev.voir.cloak.server.error.CloakException
 import dev.voir.cloak.server.identity.domain.DeleteIdentityCommand
 import dev.voir.cloak.server.identity.domain.HostUserId
 import dev.voir.cloak.server.identity.domain.Identity
-import dev.voir.cloak.server.identity.domain.KdfParams
 import dev.voir.cloak.server.identity.domain.KeyStatement
 import dev.voir.cloak.server.identity.domain.PublicKeys
 import dev.voir.cloak.server.identity.domain.RegisterIdentityCommand
@@ -15,25 +15,24 @@ import dev.voir.cloak.server.identity.domain.UpdateCredentialsCommand
 import dev.voir.cloak.server.identity.domain.UserId
 import dev.voir.cloak.server.identity.domain.UserKeys
 import dev.voir.cloak.server.identity.domain.UserKeysBatch
+import dev.voir.cloak.server.identity.persistence.Account
+import dev.voir.cloak.server.identity.persistence.IdentityLock
 import dev.voir.cloak.server.identity.persistence.IdentityRepository
 import dev.voir.cloak.server.meta.Limits
 import dev.voir.cloak.server.persistence.CloakContext
-import dev.voir.cloak.server.vault.domain.VaultId
-import dev.voir.cloak.server.vault.persistence.MemberRepository
-import dev.voir.cloak.server.vault.persistence.VaultRepository
-import dev.voir.cloak.server.vault.persistence.WritePauseRepository
 import dev.voir.cloak.server.protocol.BlobRules
 import dev.voir.cloak.server.protocol.Messages
-import dev.voir.cloak.server.protocol.StrictEd25519
-import dev.voir.cloak.server.protocol.X25519Keys
-import kotlinx.io.bytestring.ByteString
+import dev.voir.cloak.server.vault.domain.OwnedVault
+import dev.voir.cloak.server.vault.domain.Role
+import dev.voir.cloak.server.vault.persistence.MemberRepository
+import dev.voir.cloak.server.vault.persistence.MemberRow
+import dev.voir.cloak.server.vault.persistence.VaultRepository
+import kotlin.uuid.toJavaUuid
+import org.slf4j.LoggerFactory
 
-/**
- * The caller's own identity and other users' key versions (`/identity`, `/users`).
- *
- * @property context Database and clock.
- */
+/** The caller's own identity, other users' key versions, and the host's erasure of a user. */
 public class IdentityOperations internal constructor(
+    /** Runs each operation in its transaction. */
     private val context: CloakContext,
 ) {
     /**
@@ -57,14 +56,11 @@ public class IdentityOperations internal constructor(
      * @return The stored identity.
      * @throws CloakException `already_exists` when the caller or the signing key is registered,
      *   `identity_deleted` when the caller's identity was deleted, which never registers again,
-     *   `unsupported_format` for an unknown suite, `bad_signature` when the statement does not
-     *   verify, `validation_failed` for malformed values.
+     *   `bad_signature` when the statement does not verify, `validation_failed` for malformed values.
      */
     public fun register(caller: HostUserId, command: RegisterIdentityCommand): Identity = context.operation("registerIdentity") {
         val userId = caller.userId
-        if (command.cryptoSuite != CRYPTO_SUITE) {
-            throw CloakException(CloakErrorCode.UNSUPPORTED_FORMAT, "Crypto suite ${command.cryptoSuite} is not supported.")
-        }
+        Validation.require(command.cryptoSuite == IdentityRules.CRYPTO_SUITE, "/cryptoSuite", "enum", "Must be ${IdentityRules.CRYPTO_SUITE}.")
         val keys = PublicKeys(
             userId = userId,
             keyVersion = 1,
@@ -73,251 +69,166 @@ public class IdentityOperations internal constructor(
             signingPublicKey = command.signingPublicKey,
             recoverySigningPublicKey = command.recoverySigningPublicKey,
         )
-        checkKeys(keys)
+        IdentityRules.checkKeys(keys, "")
         BlobRules.signature(command.signature, "/signature")
-        checkKdf(command.kdf)
-        BlobRules.bundle(command.privateKeyBundle, "/privateKeyBundle")
-        BlobRules.bundle(command.recoveryKeyBundle, "/recoveryKeyBundle")
-        requireSignature(keys.signingPublicKey, Messages.keyStatement(keys, null), command.signature, "/signature")
+        IdentityRules.checkKdf(command.kdf, "/kdf")
+        BlobRules.bundle(command.privateKeyBundle, keys.keyVersion, "/privateKeyBundle")
+        BlobRules.bundle(command.recoveryKeyBundle, keys.keyVersion, "/recoveryKeyBundle")
+        IdentityRules.requireSignature(keys.signingPublicKey, Messages.keyStatement(keys, null), command.signature, "/signature")
         withoutCaller {
-            if (IdentityRepository.currentKeyVersions(listOf(userId)).isNotEmpty()) {
-                if (IdentityRepository.isDeleted(userId, lock = false)) throw CloakException.identityDeleted()
-                throw CloakException(CloakErrorCode.ALREADY_EXISTS, "You already have an identity.")
-            }
-            requireFreshSigningKey(keys.signingPublicKey)
+            refuseRegistered(userId)
+            IdentityRules.requireFreshSigningKey(keys.signingPublicKey)
             val now = context.clock.now()
             // The primary key decides between racing registrations, and keeps a deleted user id from
             // registering again: the memberships a host erasure left would pass to its new holder.
             if (!IdentityRepository.insertIdentity(caller, command.kdf, command.privateKeyBundle, command.recoveryKeyBundle, now)) {
-                if (IdentityRepository.isDeleted(userId, lock = false)) throw CloakException.identityDeleted()
-                throw CloakException(CloakErrorCode.ALREADY_EXISTS, "You already have an identity.")
+                refuseRegistered(userId)
+                error("The caller's identity was neither stored nor found")
             }
-            if (!IdentityRepository.insertStatement(KeyStatement(keys, null, command.signature, null, now), Messages.keysDigest(keys))) {
-                throw signingKeyTaken()
+            if (!IdentityRepository.insertStatement(KeyStatement(keys, null, command.signature, null, now))) {
+                throw IdentityRules.signingKeyTaken()
             }
             checkNotNull(IdentityRepository.find(userId))
         }
     }
 
+    /** Refuses a user who has an identity, or had one. */
+    private fun refuseRegistered(userId: UserId) {
+        val account = IdentityRepository.account(userId) ?: return
+        if (account.deleted) throw CloakException.identityDeleted()
+        throw CloakException(CloakErrorCode.ALREADY_EXISTS, "You already have an identity.")
+    }
+
     /**
      * Replaces the private key bundle and KDF parameters after a password change or a recovery
-     * (`PROTOCOL.md` §5.4, §5.5). Keys and the recovery key do not change. The change is signed with
-     * the caller's current signing key, so someone holding only the host's session cannot replace
-     * the bundle and lock the user out.
+     * (`PROTOCOL.md` §5.5). Keys and the recovery key do not change. The change is signed with the
+     * caller's current signing key, so someone holding only the host's session cannot replace the bundle
+     * and lock the user out.
      *
-     * @param caller Authenticated user.
-     * @param command Expected credentials version, KDF parameters, bundle and signature.
+     * @param caller The user making the request.
+     * @param command Key version that signs, expected credentials version, KDF parameters, bundle and
+     *   signature.
      * @return The updated identity, at the next credentials version.
-     * @throws CloakException `credentials_version_conflict` when another device changed them first,
-     *   `bad_signature` when the credentials statement does not verify with the current keys.
+     * @throws CloakException `identity_version_conflict` when another device replaced the keys,
+     *   `credentials_version_conflict` when one changed the credentials first, `bad_signature` when
+     *   the statement does not verify with the current keys, `validation_failed` for malformed values.
      */
     public fun updateCredentials(caller: UserId, command: UpdateCredentialsCommand): Identity = context.operation("updateCredentials") {
-        checkKdf(command.kdf)
-        BlobRules.bundle(command.privateKeyBundle, "/privateKeyBundle")
+        IdentityRules.checkKeyVersion(command.keyVersion, "/keyVersion")
+        Validation.require(command.expectedCredentialsVersion >= 1, "/expectedCredentialsVersion", "minimum", "Must be at least 1.")
+        IdentityRules.checkKdf(command.kdf, "/kdf")
+        BlobRules.bundle(command.privateKeyBundle, command.keyVersion, "/privateKeyBundle")
         BlobRules.signature(command.signature, "/signature")
-        asCaller(caller) {
-            val current = IdentityRepository.find(caller) ?: throw CloakException.identityRequired()
-            if (command.expectedCredentialsVersion == current.credentialsVersion) {
-                val message = Messages.credentials(
-                    caller,
-                    current.keys.keyVersion,
-                    command.expectedCredentialsVersion + 1,
-                    command.privateKeyBundle,
-                    command.kdf,
-                )
-                requireSignature(current.keys.signingPublicKey, message, command.signature, "/signature")
-            }
-            val updated = command.expectedCredentialsVersion == current.credentialsVersion &&
-                IdentityRepository.updateCredentials(
-                    caller,
-                    command.expectedCredentialsVersion,
-                    command.kdf,
-                    command.privateKeyBundle,
-                    context.clock.now(),
-                )
-            if (!updated) {
-                throw CloakException(
-                    CloakErrorCode.CREDENTIALS_VERSION_CONFLICT,
-                    "Your credentials changed on another device.",
-                    currentVersion = current.credentialsVersion.toLong(),
-                )
-            }
-            checkNotNull(IdentityRepository.find(caller))
+        asSigner(caller, IdentityLock.EXCLUSIVE) { account ->
+            requireVersions(account, command.keyVersion, command.expectedCredentialsVersion)
+            val next = account.credentialsVersion + 1
+            val message = Messages.credentials(account.userId, command.keyVersion, next, command.privateKeyBundle, command.kdf)
+            IdentityRules.requireSignature(currentKeys(account).signingPublicKey, message, command.signature, "/signature")
+            IdentityRepository.updateCredentials(account.userId, next, command.kdf, command.privateKeyBundle, context.clock.now())
+            stored(account.userId)
         }
     }
 
     /**
-     * Replaces the caller's identity keys with the next version (`PROTOCOL.md` §5.6). The statement
-     * must be signed by the new signing key and by the current version's recovery signing key, so
-     * neither a thief of the device keys nor the server can make one.
+     * Replaces the caller's keys (`PROTOCOL.md` §5.6): from then on everything signed with the earlier
+     * ones is refused, in every vault. Whoever held the old keys may still read through a session of the
+     * user at the host, so Cloak runs [endOtherSessions] once, after the new keys are stored. When it
+     * throws, the keys stay replaced and the error is logged: trying again is the host's part.
      *
-     * @param caller Authenticated user.
-     * @param command The new keys, both signatures and the new bundles.
-     * @return The identity at the new key version.
-     * @throws CloakException `identity_version_conflict` unless [ReplaceKeysCommand.expectedKeyVersion]
-     *   is the current version, `validation_failed` (rule `max_key_versions`) when the identity has
-     *   [Limits.MAX_KEY_VERSIONS] already, `bad_signature` when either signature does not verify,
-     *   `already_exists` when the signing key is taken, also by a request that raced this one.
+     * @param caller The user making the request.
+     * @param command The new keys, the two signatures of their statement, the signed replacement and the
+     *   new bundles.
+     * @param endOtherSessions Ends every session of the user at the host but the one that makes this
+     *   request. What it throws is logged, so name nobody there.
+     * @return The identity at its new key version.
+     * @throws CloakException `identity_version_conflict` when another device replaced the keys first,
+     *   `already_exists` when the signing key belongs to another key version, `bad_signature`, or
+     *   `validation_failed`, also for a `notAfter` that passed and a version past the limit.
      */
-    public fun replaceKeys(caller: UserId, command: ReplaceKeysCommand): Identity = context.operation("replaceKeys") {
-        BlobRules.signature(command.signature, "/signature")
-        BlobRules.signature(command.recoverySignature, "/recoverySignature")
-        checkKdf(command.kdf)
-        BlobRules.bundle(command.privateKeyBundle, "/privateKeyBundle")
-        BlobRules.bundle(command.recoveryKeyBundle, "/recoveryKeyBundle")
-        asCaller(caller) {
-            val current = IdentityRepository.find(caller) ?: throw CloakException.identityRequired()
-            if (command.expectedKeyVersion != current.keys.keyVersion) throw versionConflict(current.keys.keyVersion)
-            Validation.require(
-                current.keys.keyVersion < Limits.MAX_KEY_VERSIONS,
-                "/expectedKeyVersion",
-                "max_key_versions",
-                "An identity has at most ${Limits.MAX_KEY_VERSIONS} key versions.",
-            )
-            val keys = PublicKeys(
-                userId = caller,
-                keyVersion = current.keys.keyVersion + 1,
-                cryptoSuite = CRYPTO_SUITE,
-                encryptionPublicKey = command.encryptionPublicKey,
-                signingPublicKey = command.signingPublicKey,
-                recoverySigningPublicKey = command.recoverySigningPublicKey,
-            )
-            checkKeys(keys)
-            val previousDigest = Messages.keysDigest(current.keys)
-            val message = Messages.keyStatement(keys, previousDigest)
-            requireSignature(keys.signingPublicKey, message, command.signature, "/signature")
-            requireSignature(current.keys.recoverySigningPublicKey, message, command.recoverySignature, "/recoverySignature")
-            requireFreshSigningKey(keys.signingPublicKey)
-            val now = context.clock.now()
-            val advanced = IdentityRepository.advanceKeys(
-                caller,
-                command.expectedKeyVersion,
-                command.kdf,
-                command.privateKeyBundle,
-                command.recoveryKeyBundle,
-                now,
-            )
-            if (!advanced) throw versionConflict(current.keys.keyVersion)
-            val stored = IdentityRepository.insertStatement(
-                KeyStatement(keys, previousDigest, command.signature, command.recoverySignature, now),
-                Messages.keysDigest(keys),
-            )
-            if (!stored) throw signingKeyTaken()
-            checkNotNull(IdentityRepository.find(caller))
+    public fun replaceKeys(caller: UserId, command: ReplaceKeysCommand, endOtherSessions: Runnable): Identity = context.operation("replaceKeys") {
+        KeyReplacer.checkFormat(caller, command)
+        val replaced = asSigner(caller, IdentityLock.EXCLUSIVE) { account ->
+            KeyReplacer.replace(account, command, context.clock.now())
+            stored(account.userId)
         }
+        try {
+            endOtherSessions.run()
+        } catch (failure: Exception) {
+            logger.error("The host did not end the other sessions of a user who replaced their keys, and has to try again itself", failure)
+        }
+        replaced
     }
 
     /**
-     * Deletes the caller's identity (`PROTOCOL.md` §5.7): erases its host user id, KDF parameters and
-     * both bundles and keeps its key versions, which signed entries name. Afterwards every request of
-     * the caller answers `identity_deleted`, and the user id never registers again.
+     * Deletes the caller's identity, and with it the vaults they still own (`PROTOCOL.md` §5.7).
      *
-     * The deletion is signed with the caller's current signing key, so the host's session alone
-     * cannot delete an account, and it expires at `notAfter`, at most 10 minutes ahead, so a
-     * captured one cannot be sent again later.
-     *
-     * The vaults where no other member is left who is not a deleted identity go with it, as they
-     * do on [erase]: nobody could act on them again. Its acceptances of people, theirs of it and
-     * its write pause records go too.
-     *
-     * @param caller Authenticated user.
-     * @param command The current credentials version, the expiry and the signature.
-     * @throws CloakException `identity_required` when the caller has no identity, `validation_failed`
-     *   for a statement past `notAfter` or further ahead than allowed, `credentials_version_conflict`
-     *   when the credentials changed since, `bad_signature`, and `identity_in_vaults` while the caller
-     *   is an accepted member of a vault that is not deleted and has another member who is not
-     *   deleted: they delete or leave those first. Vaults they never accepted keep their membership
-     *   in the log, with no envelope, as after [erase].
+     * @param caller The user making the request.
+     * @param command The statement, signed with the current signing key and the recovery signing key.
+     * @throws CloakException `identity_in_vaults` while they own a vault with another member who is not
+     *   deleted, or are a member of someone else's they accepted, `identity_version_conflict`,
+     *   `credentials_version_conflict`, `bad_signature`, or `validation_failed`, also for a `notAfter` that
+     *   passed.
      */
     public fun delete(caller: UserId, command: DeleteIdentityCommand) {
-        BlobRules.signature(command.signature, "/signature")
         context.operation("deleteIdentity") {
-            val now = context.clock.now().epochSeconds
-            Validation.require(command.notAfter >= now, "/notAfter", "expired", "The statement has expired; sign a new one.")
-            Validation.require(
-                command.notAfter <= now + MAX_DELETION_VALIDITY_SECONDS,
-                "/notAfter",
-                "maximum",
-                "At most $MAX_DELETION_VALIDITY_SECONDS seconds ahead.",
-            )
-            // The identity row first, locked for update, then the vaults in id order: the order
-            // every request locks them in (CloakContext.asCaller).
-            asCaller(caller, forDeletion = true) {
-                val current = IdentityRepository.find(caller) ?: throw CloakException.identityRequired()
-                if (command.credentialsVersion != current.credentialsVersion) {
-                    throw CloakException(
-                        CloakErrorCode.CREDENTIALS_VERSION_CONFLICT,
-                        "Your credentials changed on another device.",
-                        currentVersion = current.credentialsVersion.toLong(),
-                    )
-                }
-                val message = Messages.identityDeletion(caller, current.keys.keyVersion, command.credentialsVersion, command.notAfter)
-                requireSignature(current.keys.signingPublicKey, message, command.signature, "/signature")
-                // With the row locked for update nobody adds the caller to a vault and no request of
-                // theirs creates one until this commits, so the list is complete.
-                VaultRepository.lock(MemberRepository.vaultsOf(caller))
-                val unattended = MemberRepository.vaultsWithoutOtherLiveMembers(caller)
-                // A deleted vault's members are no longer members anywhere (§12.3), a vault the
-                // caller never accepted does not hold their account (§12.4), and one with nobody else
-                // left who could act goes with the identity.
-                if ((MemberRepository.acceptedLiveVaultsOf(caller) - unattended.toSet()).isNotEmpty()) {
-                    throw CloakException(
-                        CloakErrorCode.IDENTITY_IN_VAULTS,
-                        "Delete or leave every vault you accepted before deleting your identity.",
-                    )
-                }
-                // The memberships never accepted stay in the logs, as after an erasure: members see
-                // them marked deleted and an admin removes them with a rotation.
-                removeIdentity(caller, unattended)
+            IdentityRules.checkKeyVersion(command.keyVersion, "/keyVersion")
+            Validation.require(command.credentialsVersion >= 1, "/credentialsVersion", "minimum", "Must be at least 1.")
+            BlobRules.signature(command.signature, "/signature")
+            BlobRules.signature(command.recoverySignature, "/recoverySignature")
+            asSigner(caller, IdentityLock.EXCLUSIVE) { account ->
+                requireVersions(account, command.keyVersion, command.credentialsVersion)
+                val now = context.clock.now()
+                StatementDeadline.check(command.notAfter, now, "/notAfter")
+                val keys = currentKeys(account)
+                val message = Messages.identityDeletion(account.userId, command.keyVersion, command.credentialsVersion, command.notAfter)
+                IdentityRules.requireSignature(keys.signingPublicKey, message, command.signature, "/signature")
+                IdentityRules.requireSignature(keys.recoverySigningPublicKey, message, command.recoverySignature, "/recoverySignature")
+                IdentityEnd(account.userId).byUser(now)
             }
         }
     }
 
+    /** Refuses a statement made for other versions than the caller's current ones. */
+    private fun requireVersions(account: Account, keyVersion: Int, credentialsVersion: Int) {
+        if (keyVersion != account.keyVersion) throw CloakException.keysReplaced(account.keyVersion)
+        if (credentialsVersion != account.credentialsVersion) throw IdentityRules.credentialsChanged(account.credentialsVersion)
+    }
+
+    /** The caller's current public keys. */
+    private fun currentKeys(account: Account): PublicKeys =
+        checkNotNull(IdentityRepository.findKeys(account.userId, account.keyVersion)) { "The current key version is missing" }
+
+    /** An identity that was just stored. */
+    private fun stored(userId: UserId): Identity = checkNotNull(IdentityRepository.find(userId)) { "The stored identity is missing" }
+
     /**
-     * Deletes a user's identity on the host's behalf (`PROTOCOL.md` §5.7), for a user who cannot or
-     * will not do it themselves, such as on an erasure request or a closed account. Not part of the
-     * API: call it from the host's own code.
+     * Erases a user's identity on the host's word (`PROTOCOL.md` §5.7): for a person who cannot or will
+     * not delete it, such as on an erasure request. Put it behind your own authorization; it needs no
+     * signature and cannot be undone. Erasing a user who never registered, or is deleted, changes
+     * nothing.
      *
-     * Erases the identity as [delete] does, with the vault-key envelopes sealed to it, and deletes
-     * the vaults where no member is left who is not a deleted identity. Nobody can sign for the
-     * user, so their other memberships stay in the logs: members see them marked deleted, and an
-     * admin removes them with a rotation. Deletion does not revoke keys: what the user signed stays
-     * valid, and whoever holds their keys keeps knowing the vault keys they knew until admins remove
-     * them and rotate.
+     * The vaults they own stay, and nobody can hand them over any more: have the user do that first, and
+     * erase those that are to go with `VaultOperations.erase`.
      *
-     * Idempotent: erasing a deleted user again only deletes the vaults left with deleted members
-     * alone since, and erasing a never registered user changes nothing.
-     *
-     * @param hostUserId The host's id of the user.
-     * @return Whether an identity was erased by this call.
+     * @param user The user, by the host's id.
+     * @return The vaults they own that are not erased; the same call returns what is left later. One they
+     *   deleted is among them while its log stays with nobody to read it.
      */
-    public fun erase(hostUserId: HostUserId): Boolean = context.operation("eraseIdentity") {
-        val userId = hostUserId.userId
-        withoutCaller(CloakContext.Budget.CHECKPOINT) {
-            // The identity row first, then the vaults in id order, the order every request locks
-            // them in (CloakContext.asCaller). With the row locked for update nobody adds the user to
-            // a vault and no request of theirs creates one, so the list read after it is complete.
-            val deleted = IdentityRepository.lockForUpdate(userId) ?: return@withoutCaller false
-            VaultRepository.lock(MemberRepository.vaultsOf(userId))
-            removeIdentity(userId, MemberRepository.vaultsWithoutOtherLiveMembers(userId))
-            !deleted
+    public fun erase(user: HostUserId): List<OwnedVault> = context.operation("eraseIdentity") {
+        withoutCaller {
+            val account = IdentityRepository.account(user.userId, IdentityLock.EXCLUSIVE)
+            if (account != null && !account.deleted) IdentityEnd(user.userId).byHost(context.clock.now())
+            ownedVaults(user.userId)
         }
     }
 
-    /**
-     * Deletes an identity whose row and vaults are locked (`PROTOCOL.md` §5.7): the vaults nobody
-     * else alive is left in, every envelope sealed to it, its acceptances of people and theirs of
-     * it, and its write pause records; then it becomes a tombstone, unless it is one already.
-     *
-     * @param userId User.
-     * @param unattended The user's vaults in which no other member is left who is not deleted.
-     */
-    private fun removeIdentity(userId: UserId, unattended: List<VaultId>) {
-        unattended.forEach(VaultRepository::delete)
-        MemberRepository.clearEnvelopes(userId)
-        MemberRepository.deleteInviterAcceptances(userId)
-        WritePauseRepository.deleteOf(userId)
-        IdentityRepository.tombstone(userId, context.clock.now())
+    /** The vaults a user owns, but for deleted ones whose log others may still read. */
+    private fun ownedVaults(userId: UserId): List<OwnedVault> {
+        val owned = MemberRepository.ofUser(userId).filter { it.membership.role == Role.OWNER }.map(MemberRow::vaultId)
+        val shared = MemberRepository.withOtherLivingMembers(userId)
+        return VaultRepository.find(owned).values
+            .filter { !it.isDeleted || it.id !in shared }
+            .map { OwnedVault(it.id.value.toJavaUuid(), it.id in shared) }
     }
 
     /**
@@ -328,27 +239,11 @@ public class IdentityOperations internal constructor(
      * @throws CloakException `identity_deleted` when the caller is deleted.
      */
     public fun requireNotDeleted(caller: UserId) {
-        if (context.unrecorded { IdentityRepository.isDeleted(caller, lock = false) }) throw CloakException.identityDeleted()
+        if (context.unrecorded { IdentityRepository.account(caller)?.deleted == true }) throw CloakException.identityDeleted()
     }
 
     /**
-     * Returns every key version of a user with its statement, oldest first.
-     *
-     * @param caller Authenticated user.
-     * @param userId User.
-     * @return The key versions, with the user marked deleted when they are.
-     * @throws CloakException `not_found` when the user has no identity.
-     */
-    public fun userKeys(caller: UserId, userId: UserId): UserKeys = context.operation("getUserKeys") {
-        asCaller(caller) {
-            val versions = IdentityRepository.statements(listOf(userId))[userId] ?: throw CloakException.notFound("user")
-            val hostUserId = IdentityRepository.hostUserIds(listOf(userId))[userId]
-            UserKeys(userId, hostUserId, hostUserId == null, versions)
-        }
-    }
-
-    /**
-     * Returns several users' key versions.
+     * Returns every key version of several users with its statement, oldest first.
      *
      * @param caller Authenticated user.
      * @param userIds 1 to 100 distinct users.
@@ -367,79 +262,9 @@ public class IdentityOperations internal constructor(
         }
     }
 
-    /** Checks the shape of a key version's public keys. */
-    private fun checkKeys(keys: PublicKeys) {
-        BlobRules.raw(keys.encryptionPublicKey, BlobRules.KEY_BYTES, "/encryptionPublicKey")
-        BlobRules.raw(keys.signingPublicKey, BlobRules.KEY_BYTES, "/signingPublicKey")
-        BlobRules.raw(keys.recoverySigningPublicKey, BlobRules.KEY_BYTES, "/recoverySigningPublicKey")
-        Validation.require(X25519Keys.refusal(keys.encryptionPublicKey) == null, "/encryptionPublicKey", "key", "Not a usable X25519 key.")
-        Validation.require(!StrictEd25519.isUnusableKey(keys.signingPublicKey), "/signingPublicKey", "key", "Not a usable Ed25519 key.")
-        Validation.require(
-            !StrictEd25519.isUnusableKey(keys.recoverySigningPublicKey),
-            "/recoverySigningPublicKey",
-            "key",
-            "Not a usable Ed25519 key.",
-        )
-    }
-
-    /** Checks Argon2id parameters against the protocol's bounds. */
-    private fun checkKdf(kdf: KdfParams) {
-        BlobRules.raw(kdf.salt, BlobRules.SALT_BYTES, "/kdf/salt")
-        Validation.require(
-            kdf.memoryKib in Limits.MIN_KDF_MEMORY_KIB..Limits.MAX_KDF_MEMORY_KIB,
-            "/kdf/memoryKib",
-            "range",
-            "Must be ${Limits.MIN_KDF_MEMORY_KIB} to ${Limits.MAX_KDF_MEMORY_KIB}.",
-        )
-        Validation.require(
-            kdf.iterations in Limits.MIN_KDF_ITERATIONS..Limits.MAX_KDF_ITERATIONS,
-            "/kdf/iterations",
-            "range",
-            "Must be ${Limits.MIN_KDF_ITERATIONS} to ${Limits.MAX_KDF_ITERATIONS}.",
-        )
-        Validation.require(kdf.parallelism == 1, "/kdf/parallelism", "const", "Must be 1.")
-    }
-
-    /**
-     * Refuses a signing key any user's key version already uses. A request racing this one past
-     * the check loses at [IdentityRepository.insertStatement] instead, with the same refusal.
-     */
-    private fun requireFreshSigningKey(signingPublicKey: ByteString) {
-        if (IdentityRepository.isSigningKeyTaken(signingPublicKey)) throw signingKeyTaken()
-    }
-
-    /** An `already_exists` for a signing key another key version uses. */
-    private fun signingKeyTaken(): CloakException =
-        CloakException(CloakErrorCode.ALREADY_EXISTS, "This signing key belongs to another key version.")
-
-    /** An `identity_version_conflict` at [current]. */
-    private fun versionConflict(current: Int): CloakException =
-        CloakException(
-            CloakErrorCode.IDENTITY_VERSION_CONFLICT,
-            "Your keys were replaced on another device.",
-            currentVersion = current.toLong(),
-        )
-
-    /** Constants of the identity contract. */
-    internal companion object {
-        /** Furthest ahead an identity deletion statement may expire (`PROTOCOL.md` §5.7). */
-        const val MAX_DELETION_VALIDITY_SECONDS: Long = 600
-
-        /** The only crypto suite. */
-        const val CRYPTO_SUITE: Int = 1
-
-        /**
-         * Verifies a signature strictly or throws.
-         *
-         * @param publicKey Signer's key.
-         * @param message Canonical message.
-         * @param signature Signature blob.
-         * @param pointer JSON Pointer of the signature, for the detail.
-         * @throws CloakException `bad_signature` when it does not verify.
-         */
-        fun requireSignature(publicKey: ByteString, message: ByteString, signature: ByteString, pointer: String) {
-            val refusal = StrictEd25519.check(publicKey, message, signature) ?: return
-            throw CloakException(CloakErrorCode.BAD_SIGNATURE, "The signature at $pointer is refused: ${refusal.code}.")
-        }
+    /** Where a failure of the host is logged. */
+    private companion object {
+        /** Its logger. */
+        val logger = LoggerFactory.getLogger(IdentityOperations::class.java)
     }
 }

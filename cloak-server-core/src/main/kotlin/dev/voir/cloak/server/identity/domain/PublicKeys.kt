@@ -10,7 +10,8 @@ import kotlinx.io.bytestring.ByteString
  * @property cryptoSuite Algorithm suite of the keys; only `1` exists.
  * @property encryptionPublicKey Raw 32-byte X25519 public key that vault keys are sealed to.
  * @property signingPublicKey Raw 32-byte Ed25519 public key that verifies entries and writes.
- * @property recoverySigningPublicKey Raw 32-byte Ed25519 public key that signs only the next version.
+ * @property recoverySigningPublicKey Raw 32-byte Ed25519 public key of the recovery code. It
+ *   signs the next key version, handing a vault over and deleting the identity (§5.5).
  */
 public data class PublicKeys(
     /** Owner of the keys. */

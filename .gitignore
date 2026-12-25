@@ -13,3 +13,6 @@ build/
 *.p12
 *.jks
 local.properties
+
+# Reports of security tools
+spec-compliance/

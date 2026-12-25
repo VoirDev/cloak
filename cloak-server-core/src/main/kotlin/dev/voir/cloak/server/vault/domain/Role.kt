@@ -15,13 +15,13 @@ public enum class Role(
     /** Reads the vault, its log and its sections; may leave. */
     VIEWER("viewer", 1),
 
-    /** Also writes, deletes and moves sections in the vault. */
+    /** Also creates, writes and deletes nodes and sections, and shares their own nodes into the vault. */
     EDITOR("editor", 2),
 
-    /** Also adds members, changes roles below owner, removes members and rotates the key. */
+    /** Also adds, changes and removes editors and viewers, and rotates the key. */
     ADMIN("admin", 3),
 
-    /** Also appoints and removes owners and deletes the vault. */
+    /** Also manages admins, hands the vault over and deletes it; a vault has exactly one. */
     OWNER("owner", 4),
     ;
 

@@ -2,7 +2,7 @@
   "protocolVersion": 1,
   "cryptoSuite": 1,
   "generator": "cloak-protocol/tools/generate-vectors.mjs",
-  "description": "Strict Ed25519 (PROTOCOL.md §2, §11). signature = 0x01 || R || S. `reason` null means valid; otherwise it must be refused for that reason. `r-with-torsion` and `mixed-order-key` pass the cofactored equation and fail the cofactorless one; `*-zero-x-with-sign` set the sign bit of a point whose x is 0.",
+  "description": "Strict Ed25519 (PROTOCOL.md §2, §11). signature = 0x01 || R || S. `reason` null means valid; otherwise it must be refused for that reason. `r-with-torsion` and `mixed-order-key` pass the cofactored equation and fail the cofactorless one; `*-zero-x-with-sign` set the sign bit of a point whose x is 0. `mixed-order-key-cancelled` is valid, but only with k reduced mod L before the key is multiplied by it. `r-of-small-order` satisfies the equation and is refused before it is checked.",
   "smallOrderPoints": [
     "0100000000000000000000000000000000000000000000000000000000000000",
     "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
@@ -16,23 +16,30 @@
   "cases": [
     {
       "name": "valid",
-      "publicKey": "fa82d22e9f45359db0fad7909573a83f3df285260ccbfe00ad0ca1b14b17d1da",
+      "publicKey": "3ef1b680c31bc4ab0232dbca1e98e3db50120a461424693ee3ba89cc843d7195",
       "message": "000d636c6f616b2f76312f74657374000e7374726963742045643235353139",
-      "signature": "0148f144de4128245d20f9326fce398e982cda6126e24536c1fe904073679daaee1f119b7b1ab7b2bea87db792f8ba04f4508d83c2803f28aa819778d016da9f02",
+      "signature": "014ffa03b50ba05febb6d51018f75ba72f494e0408f61fa3f94125e9d2d612b8bcff4bfdbb9e801fd0c558f32ca9fcabe3ba3a5f1ef8f73445450e073e5f9b6f0c",
+      "reason": null
+    },
+    {
+      "name": "mixed-order-key-cancelled",
+      "publicKey": "b212c1d2339d802f6a3d3203c655fc83580be5070387c167d5dcb7679b503055",
+      "message": "000d636c6f616b2f76312f74657374000e737472696374204564323535313905",
+      "signature": "01cdb8a7ddeaa9cda49a0a7ba74eff3833b75bb2a2096665e2d338c645b195a830217404ebe19bc7a2652301588a81bf4cc702bc89241eb3f4b65abd50d22bb204",
       "reason": null
     },
     {
       "name": "s-not-reduced",
-      "publicKey": "fa82d22e9f45359db0fad7909573a83f3df285260ccbfe00ad0ca1b14b17d1da",
+      "publicKey": "3ef1b680c31bc4ab0232dbca1e98e3db50120a461424693ee3ba89cc843d7195",
       "message": "000d636c6f616b2f76312f74657374000e7374726963742045643235353139",
-      "signature": "0148f144de4128245d20f9326fce398e982cda6126e24536c1fe904073679daaee0ce590d8341ac5167f1aaf35d7b4e308518d83c2803f28aa819778d016da9f12",
+      "signature": "014ffa03b50ba05febb6d51018f75ba72f494e0408f61fa3f94125e9d2d612b8bcec1ff318b9e331289cf5eacf87f68af8ba3a5f1ef8f73445450e073e5f9b6f1c",
       "reason": "non_canonical_signature"
     },
     {
       "name": "r-not-canonical",
-      "publicKey": "fa82d22e9f45359db0fad7909573a83f3df285260ccbfe00ad0ca1b14b17d1da",
+      "publicKey": "3ef1b680c31bc4ab0232dbca1e98e3db50120a461424693ee3ba89cc843d7195",
       "message": "000d636c6f616b2f76312f74657374000e7374726963742045643235353139",
-      "signature": "01ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f1f119b7b1ab7b2bea87db792f8ba04f4508d83c2803f28aa819778d016da9f02",
+      "signature": "01ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fff4bfdbb9e801fd0c558f32ca9fcabe3ba3a5f1ef8f73445450e073e5f9b6f0c",
       "reason": "non_canonical_signature"
     },
     {
@@ -43,38 +50,73 @@
       "reason": "small_order_key"
     },
     {
+      "name": "unknown-format",
+      "publicKey": "3ef1b680c31bc4ab0232dbca1e98e3db50120a461424693ee3ba89cc843d7195",
+      "message": "000d636c6f616b2f76312f74657374000e7374726963742045643235353139",
+      "signature": "024ffa03b50ba05febb6d51018f75ba72f494e0408f61fa3f94125e9d2d612b8bcff4bfdbb9e801fd0c558f32ca9fcabe3ba3a5f1ef8f73445450e073e5f9b6f0c",
+      "reason": "bad_signature"
+    },
+    {
       "name": "wrong-message",
-      "publicKey": "fa82d22e9f45359db0fad7909573a83f3df285260ccbfe00ad0ca1b14b17d1da",
+      "publicKey": "3ef1b680c31bc4ab0232dbca1e98e3db50120a461424693ee3ba89cc843d7195",
       "message": "000d636c6f616b2f76312f74657374000e737472696374204564323535313900",
-      "signature": "0148f144de4128245d20f9326fce398e982cda6126e24536c1fe904073679daaee1f119b7b1ab7b2bea87db792f8ba04f4508d83c2803f28aa819778d016da9f02",
+      "signature": "014ffa03b50ba05febb6d51018f75ba72f494e0408f61fa3f94125e9d2d612b8bcff4bfdbb9e801fd0c558f32ca9fcabe3ba3a5f1ef8f73445450e073e5f9b6f0c",
       "reason": "bad_signature"
     },
     {
       "name": "r-with-torsion",
-      "publicKey": "fa82d22e9f45359db0fad7909573a83f3df285260ccbfe00ad0ca1b14b17d1da",
+      "publicKey": "3ef1b680c31bc4ab0232dbca1e98e3db50120a461424693ee3ba89cc843d7195",
       "message": "000d636c6f616b2f76312f74657374000e7374726963742045643235353139",
-      "signature": "01d92157e81c32cb4a952274f7d7713fa4fcb870bc2974e6154a271b03610aa033a712dc11023b66845fd009c7f1a716a384eed96732875a4e2b3172c0b3694e06",
+      "signature": "01d92157e81c32cb4a952274f7d7713fa4fcb870bc2974e6154a271b03610aa03347c790afa53b77b974ada74e70322bff3fd4175755ff4ecbdd11a01856211e0f",
       "reason": "bad_signature"
     },
     {
       "name": "mixed-order-key",
-      "publicKey": "4743e38dfb316f881f020cb5635b8b96cf0d31e0fc1432d43ef384e559b126b2",
+      "publicKey": "b212c1d2339d802f6a3d3203c655fc83580be5070387c167d5dcb7679b503055",
       "message": "000d636c6f616b2f76312f74657374000e7374726963742045643235353139",
-      "signature": "01cdb8a7ddeaa9cda49a0a7ba74eff3833b75bb2a2096665e2d338c645b195a8301e4734872b35410241055560a23fdbd4535a84f511a0991868c9da44e001ff02",
+      "signature": "01cdb8a7ddeaa9cda49a0a7ba74eff3833b75bb2a2096665e2d338c645b195a830d9b66e1466371bf456110607ba857a8fa6b378dc36d5d5cc518b61f9bf599c02",
       "reason": "bad_signature"
     },
     {
       "name": "key-zero-x-with-sign",
       "publicKey": "0100000000000000000000000000000000000000000000000000000000000080",
       "message": "000d636c6f616b2f76312f74657374000e7374726963742045643235353139",
-      "signature": "0148f144de4128245d20f9326fce398e982cda6126e24536c1fe904073679daaee1f119b7b1ab7b2bea87db792f8ba04f4508d83c2803f28aa819778d016da9f02",
+      "signature": "014ffa03b50ba05febb6d51018f75ba72f494e0408f61fa3f94125e9d2d612b8bcff4bfdbb9e801fd0c558f32ca9fcabe3ba3a5f1ef8f73445450e073e5f9b6f0c",
       "reason": "non_canonical_key"
     },
     {
-      "name": "r-zero-x-with-sign",
-      "publicKey": "fa82d22e9f45359db0fad7909573a83f3df285260ccbfe00ad0ca1b14b17d1da",
+      "name": "key-not-below-p",
+      "publicKey": "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
       "message": "000d636c6f616b2f76312f74657374000e7374726963742045643235353139",
-      "signature": "0101000000000000000000000000000000000000000000000000000000000000801f119b7b1ab7b2bea87db792f8ba04f4508d83c2803f28aa819778d016da9f02",
+      "signature": "014ffa03b50ba05febb6d51018f75ba72f494e0408f61fa3f94125e9d2d612b8bcff4bfdbb9e801fd0c558f32ca9fcabe3ba3a5f1ef8f73445450e073e5f9b6f0c",
+      "reason": "non_canonical_key"
+    },
+    {
+      "name": "signature-too-short",
+      "publicKey": "3ef1b680c31bc4ab0232dbca1e98e3db50120a461424693ee3ba89cc843d7195",
+      "message": "000d636c6f616b2f76312f74657374000e7374726963742045643235353139",
+      "signature": "014ffa03b50ba05febb6d51018f75ba72f494e0408f61fa3f94125e9d2d612b8bcff4bfdbb9e801fd0c558f32ca9fcabe3ba3a5f1ef8f73445450e073e5f9b6f",
+      "reason": "bad_signature"
+    },
+    {
+      "name": "signature-too-long",
+      "publicKey": "3ef1b680c31bc4ab0232dbca1e98e3db50120a461424693ee3ba89cc843d7195",
+      "message": "000d636c6f616b2f76312f74657374000e7374726963742045643235353139",
+      "signature": "014ffa03b50ba05febb6d51018f75ba72f494e0408f61fa3f94125e9d2d612b8bcff4bfdbb9e801fd0c558f32ca9fcabe3ba3a5f1ef8f73445450e073e5f9b6f0c00",
+      "reason": "bad_signature"
+    },
+    {
+      "name": "r-of-small-order",
+      "publicKey": "3ef1b680c31bc4ab0232dbca1e98e3db50120a461424693ee3ba89cc843d7195",
+      "message": "000d636c6f616b2f76312f74657374000e7374726963742045643235353139",
+      "signature": "01010000000000000000000000000000000000000000000000000000000000000029d6cc880f6c0df17440aa7ee2f47994368c42ea3721ee2be905c2c1038a090b",
+      "reason": "bad_signature"
+    },
+    {
+      "name": "r-zero-x-with-sign",
+      "publicKey": "3ef1b680c31bc4ab0232dbca1e98e3db50120a461424693ee3ba89cc843d7195",
+      "message": "000d636c6f616b2f76312f74657374000e7374726963742045643235353139",
+      "signature": "010100000000000000000000000000000000000000000000000000000000000080ff4bfdbb9e801fd0c558f32ca9fcabe3ba3a5f1ef8f73445450e073e5f9b6f0c",
       "reason": "non_canonical_signature"
     }
   ]

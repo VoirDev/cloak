@@ -5,20 +5,28 @@ import dev.voir.cloak.server.assertCloakError
 import dev.voir.cloak.server.error.CloakErrorCode
 import dev.voir.cloak.server.identity.domain.HostUserId
 import dev.voir.cloak.server.identity.domain.KdfParams
-import dev.voir.cloak.server.identity.domain.UpdateCredentialsCommand
 import dev.voir.cloak.server.identity.domain.UserId
-import dev.voir.cloak.server.meta.Limits
+import dev.voir.cloak.server.identity.persistence.IdentityRepository
+import dev.voir.cloak.server.protocol.BlobRules
+import dev.voir.cloak.server.protocol.TestVectors
+import dev.voir.cloak.server.protocol.array
+import dev.voir.cloak.server.protocol.bytes
+import dev.voir.cloak.server.protocol.int
+import dev.voir.cloak.server.protocol.obj
 import dev.voir.cloak.server.protocol.Messages
 import dev.voir.cloak.server.race
 import dev.voir.cloak.server.testing.TestBlobs
 import dev.voir.cloak.server.testing.TestClient
 import kotlinx.io.bytestring.ByteString
+import kotlinx.serialization.json.JsonObject
+import org.jetbrains.exposed.v1.jdbc.Database
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.uuid.Uuid
 
-/** Registration, credentials, key replacement and key statements. */
+/** Registration, credentials and key statements. */
 class IdentityOperationsTest {
     private val cloak = CloakFixture()
 
@@ -27,7 +35,7 @@ class IdentityOperationsTest {
         val alice = cloak.user()
 
         val identity = cloak.server.identity.get(alice.id)
-        val keys = cloak.server.identity.userKeys(alice.id, alice.id)
+        val keys = cloak.server.identity.userKeys(alice.id, listOf(alice.id)).items.single()
 
         assertEquals(alice.keys, identity.keys)
         assertEquals(alice.hostUserId, identity.hostUserId)
@@ -45,18 +53,6 @@ class IdentityOperationsTest {
         val other = TestClient()
         val stolen = alice.registration().copy(signature = alice.sign(Messages.keyStatement(alice.keys.copy(userId = other.id), null)))
         assertCloakError(CloakErrorCode.ALREADY_EXISTS) { cloak.server.identity.register(other.hostUserId, stolen) }
-    }
-
-    @Test
-    fun `an identity holds at most 100 key versions`() {
-        val alice = cloak.user()
-        repeat(Limits.MAX_KEY_VERSIONS - 1) { cloak.replaceKeys(alice) }
-
-        val refused = assertCloakError(CloakErrorCode.VALIDATION_FAILED) { cloak.server.identity.replaceKeys(alice.id, alice.replacement()) }
-
-        assertEquals("max_key_versions", refused.fieldErrors.single().code)
-        assertEquals(Limits.MAX_KEY_VERSIONS, cloak.server.identity.get(alice.id).keys.keyVersion)
-        assertEquals(Limits.MAX_KEY_VERSIONS, cloak.server.meta().limits.maxKeyVersions)
     }
 
     @Test
@@ -83,21 +79,105 @@ class IdentityOperationsTest {
             cloak.server.identity.register(bob.hostUserId, registration.copy(signature = TestBlobs.blob(65)))
         }
         val identityPoint = ByteString(byteArrayOf(1) + ByteArray(31))
-        assertCloakError(CloakErrorCode.VALIDATION_FAILED) {
-            cloak.server.identity.register(bob.hostUserId, registration.copy(recoverySigningPublicKey = identityPoint))
-        }
         // The identity point with the sign bit set: not canonical, though not in the small-order list.
         val signedIdentity = ByteString(byteArrayOf(1) + ByteArray(30) + byteArrayOf(0x80.toByte()))
-        assertCloakError(CloakErrorCode.VALIDATION_FAILED) {
-            cloak.server.identity.register(bob.hostUserId, registration.copy(recoverySigningPublicKey = signedIdentity))
-        }
-        // An X25519 key of small order, which no vault key could be sealed to.
-        assertCloakError(CloakErrorCode.VALIDATION_FAILED) {
-            cloak.server.identity.register(bob.hostUserId, registration.copy(encryptionPublicKey = ByteString(ByteArray(32))))
+        val unusable = mapOf(
+            "/signingPublicKey" to registration.copy(signingPublicKey = identityPoint),
+            "/recoverySigningPublicKey" to registration.copy(recoverySigningPublicKey = signedIdentity),
+            // An X25519 key of small order, which no vault key could be sealed to.
+            "/encryptionPublicKey" to registration.copy(encryptionPublicKey = ByteString(ByteArray(32))),
+        )
+        unusable.forEach { (pointer, command) ->
+            val error = assertCloakError(CloakErrorCode.VALIDATION_FAILED) { cloak.server.identity.register(bob.hostUserId, command) }
+            assertEquals(pointer to "public_key", error.fieldErrors.single().let { it.pointer to it.code })
         }
         assertCloakError(CloakErrorCode.VALIDATION_FAILED) {
             cloak.server.identity.register(bob.hostUserId, registration.copy(kdf = registration.kdf.copy(iterations = 11)))
         }
+    }
+
+    @Test
+    fun `password parameters are bounded as the vectors say`() {
+        val limits = TestVectors.file("kdf.json").obj("kdfLimits")
+        fun registering(json: JsonObject): () -> Unit {
+            val user = TestClient()
+            val command = user.registration()
+            val kdf = KdfParams(json.bytes("salt"), json.int("memoryKib"), json.int("iterations"), json.int("parallelism"))
+            return { cloak.server.identity.register(user.hostUserId, command.copy(kdf = kdf)) }
+        }
+
+        limits.array("accept").forEach { registering(it)() }
+        limits.array("refuse").forEach { assertCloakError(CloakErrorCode.VALIDATION_FAILED, registering(it)) }
+    }
+
+    @Test
+    fun `a bundle has exactly the size its key version gives it`() {
+        val bob = TestClient()
+        val registration = bob.registration()
+        for (size in listOf(BlobRules.FIRST_BUNDLE_BYTES - 1, BlobRules.FIRST_BUNDLE_BYTES + 32)) {
+            assertCloakError(CloakErrorCode.VALIDATION_FAILED) {
+                cloak.server.identity.register(bob.hostUserId, registration.copy(privateKeyBundle = TestBlobs.blob(size)))
+            }
+            assertCloakError(CloakErrorCode.VALIDATION_FAILED) {
+                cloak.server.identity.register(bob.hostUserId, registration.copy(recoveryKeyBundle = TestBlobs.blob(size)))
+            }
+        }
+        val alice = cloak.user()
+        assertCloakError(CloakErrorCode.VALIDATION_FAILED) {
+            val bundle = TestBlobs.blob(BlobRules.FIRST_BUNDLE_BYTES + 32)
+            cloak.server.identity.updateCredentials(alice.id, cloak.credentialsChange(alice, expected = 1, bundle = bundle))
+        }
+    }
+
+    @Test
+    fun `refuses a credentials change signed for another key version before its signature`() {
+        val alice = cloak.user()
+        val command = cloak.credentialsChange(alice, expected = 1).copy(
+            keyVersion = 2,
+            privateKeyBundle = TestBlobs.blob(BlobRules.FIRST_BUNDLE_BYTES + 32),
+        )
+
+        val conflict = assertCloakError(CloakErrorCode.IDENTITY_VERSION_CONFLICT) {
+            cloak.server.identity.updateCredentials(alice.id, command)
+        }
+
+        assertEquals(1, conflict.currentVersion)
+        for (version in listOf(0, 101)) {
+            assertCloakError(CloakErrorCode.VALIDATION_FAILED) {
+                cloak.server.identity.updateCredentials(alice.id, command.copy(keyVersion = version))
+            }
+        }
+    }
+
+    @Test
+    fun `racing credentials changes store one and answer the others with the version that won`() {
+        val alice = cloak.user()
+        val commands = List(6) { cloak.credentialsChange(alice, expected = 1) }
+
+        val outcomes = race(commands.map { command -> { cloak.server.identity.updateCredentials(alice.id, command) } })
+
+        assertEquals(1, outcomes.count { it == null }, "$outcomes")
+        assertEquals(5, outcomes.count { it == CloakErrorCode.CREDENTIALS_VERSION_CONFLICT }, "$outcomes")
+    }
+
+    @Test
+    fun `a deleted identity answers identity_deleted to everything and never registers again`() {
+        val alice = cloak.user()
+        val bob = cloak.user()
+        transaction(Database.connect(cloak.dataSource)) { IdentityRepository.tombstone(alice.id, cloak.clock.now()) }
+
+        assertCloakError(CloakErrorCode.IDENTITY_DELETED) { cloak.server.identity.get(alice.id) }
+        assertCloakError(CloakErrorCode.IDENTITY_DELETED) { cloak.server.identity.requireNotDeleted(alice.id) }
+        assertCloakError(CloakErrorCode.IDENTITY_DELETED) {
+            cloak.server.identity.updateCredentials(alice.id, cloak.credentialsChange(alice, expected = 1))
+        }
+        assertCloakError(CloakErrorCode.IDENTITY_DELETED) {
+            cloak.server.identity.register(alice.hostUserId, TestClient(alice.hostUserId).registration())
+        }
+        val keys = cloak.server.identity.userKeys(bob.id, listOf(alice.id)).items.single()
+        assertEquals(true, keys.deleted)
+        assertNull(keys.hostUserId)
+        assertEquals(listOf(alice.keys), keys.versions.map { it.keys })
     }
 
     @Test
@@ -131,49 +211,6 @@ class IdentityOperationsTest {
     }
 
     @Test
-    fun `a key replacement starts the credentials versions again at 1`() {
-        val alice = cloak.user()
-        cloak.server.identity.updateCredentials(alice.id, cloak.credentialsChange(alice, expected = 1))
-        cloak.server.identity.updateCredentials(alice.id, cloak.credentialsChange(alice, expected = 2))
-        val before = cloak.credentialsChange(alice, expected = 3)
-
-        cloak.replaceKeys(alice)
-
-        assertEquals(1, cloak.server.identity.get(alice.id).credentialsVersion)
-        assertCloakError(CloakErrorCode.CREDENTIALS_VERSION_CONFLICT) { cloak.server.identity.updateCredentials(alice.id, before) }
-        assertEquals(2, cloak.server.identity.updateCredentials(alice.id, cloak.credentialsChange(alice, expected = 1)).credentialsVersion)
-    }
-
-    @Test
-    fun `replaces keys with a statement the old recovery key signed`() {
-        val alice = cloak.user()
-
-        cloak.replaceKeys(alice)
-
-        val identity = cloak.server.identity.get(alice.id)
-        val versions = cloak.server.identity.userKeys(alice.id, alice.id).versions
-        assertEquals(2, identity.keys.keyVersion)
-        assertEquals(alice.keys, identity.keys)
-        assertEquals(listOf(1, 2), versions.map { it.keys.keyVersion })
-        assertEquals(Messages.keysDigest(versions[0].keys), versions[1].previousKeysDigest)
-    }
-
-    @Test
-    fun `refuses a replacement not signed by the current recovery key, or of a stale version`() {
-        val alice = cloak.user()
-        val replacement = alice.replacement()
-
-        assertCloakError(CloakErrorCode.BAD_SIGNATURE) {
-            cloak.server.identity.replaceKeys(alice.id, replacement.copy(recoverySignature = replacement.signature))
-        }
-        assertCloakError(CloakErrorCode.IDENTITY_VERSION_CONFLICT) {
-            cloak.server.identity.replaceKeys(alice.id, replacement.copy(expectedKeyVersion = 2))
-        }
-        cloak.server.identity.replaceKeys(alice.id, replacement)
-        assertCloakError(CloakErrorCode.IDENTITY_VERSION_CONFLICT) { cloak.server.identity.replaceKeys(alice.id, replacement) }
-    }
-
-    @Test
     fun `derives the user id from the host user id and keeps both`() {
         val host = HostUserId.of("auth0|64b7f1c2e4")
         val client = TestClient(host)
@@ -195,6 +232,5 @@ class IdentityOperationsTest {
         assertEquals(listOf(alice.id), batch.items.map { it.userId })
         assertEquals(listOf(alice.hostUserId), batch.items.map { it.hostUserId })
         assertEquals(listOf(nobody), batch.missingUserIds)
-        assertCloakError(CloakErrorCode.NOT_FOUND) { cloak.server.identity.userKeys(alice.id, nobody) }
     }
 }

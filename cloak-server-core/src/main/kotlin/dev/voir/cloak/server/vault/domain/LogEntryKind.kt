@@ -15,33 +15,43 @@ public enum class LogEntryKind(
     /** The vault was created, with its author as owner; always `seq` 1. */
     VAULT_CREATED("vault_created", 1),
 
-    /** A user became a member with a role and committed keys. */
+    /** A person was invited: a member from then on, with a role and committed keys. */
     MEMBER_ADDED("member_added", 2),
 
     /** A member's role changed. */
     MEMBER_ROLE_SET("member_role_set", 3),
 
-    /** A member was removed in a rotation, or left. */
+    /** A member was removed, or left. */
     MEMBER_REMOVED("member_removed", 4),
 
     /** A member moved to a new version of their identity keys. */
     MEMBER_KEYS_REPLACED("member_keys_replaced", 5),
 
-    /** The vault key moved to its next version. */
+    /** The vault key moved to its next version, with a checkpoint of what is stored. */
     KEY_ROTATED("key_rotated", 6),
 
-    /** A member created a node in this vault, its home (`PROTOCOL.md` §7.7). */
-    NODE_CREATED("node_created", 7),
+    /** The owner made a member the owner, and became an admin. */
+    OWNERSHIP_TRANSFERRED("ownership_transferred", 7),
 
-    /** A node's owner shared some of its sections, or all, into this vault. */
-    NODE_SHARED("node_shared", 8),
-
-    /** Shared sections of a node were taken back. */
-    NODE_UNSHARED("node_unshared", 9),
-
-    /** An owner deleted the vault; the last entry its log ever has. */
-    VAULT_DELETED("vault_deleted", 10),
+    /** The owner deleted the vault; the last entry its log ever has. */
+    VAULT_DELETED("vault_deleted", 8),
     ;
+
+    /** Whether the entry carries a confirmation (`PROTOCOL.md` §7.1). */
+    internal val needsConfirmation: Boolean get() = this == OWNERSHIP_TRANSFERRED
+
+    /** Whether the entry brings its author's own keys, which then sign it. */
+    internal val bringsAuthorsKeys: Boolean get() = this == VAULT_CREATED || this == MEMBER_KEYS_REPLACED
+
+    /** Whether the entry commits its subject's keys: only those carry their rights from then on. */
+    internal val commitsKeys: Boolean get() = bringsAuthorsKeys || this == MEMBER_ADDED
+
+    /** Whether a personal vault takes the entry (`PROTOCOL.md` §7.2). */
+    internal val fitsPersonalVault: Boolean
+        get() = when (this) {
+            VAULT_CREATED, MEMBER_KEYS_REPLACED, KEY_ROTATED, VAULT_DELETED -> true
+            MEMBER_ADDED, MEMBER_ROLE_SET, MEMBER_REMOVED, OWNERSHIP_TRANSFERRED -> false
+        }
 
     /** Lookup of kinds by persisted code. */
     public companion object {

@@ -2,117 +2,199 @@
   "protocolVersion": 1,
   "cryptoSuite": 1,
   "generator": "cloak-protocol/tools/generate-vectors.mjs",
-  "description": "Key derivation (PROTOCOL.md §5, §6.1, §15).",
+  "description": "Key derivation (PROTOCOL.md §5.3–§5.5, §6.1, §15). `passwordUtf8` is the password after NFKC.",
   "masterKey": {
-    "userId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e",
-    "password": "correct horse battery staple ✓",
-    "passwordNfkcUtf8": "636f727265637420686f727365206261747465727920737461706c6520e29c93",
+    "userId": "36231350-c1f4-5eaf-ad19-97af31f3a03d",
+    "password": "correct horse battery staple ✓ ﬁ",
+    "passwordUtf8": "636f727265637420686f727365206261747465727920737461706c6520e29c93206669",
     "kdf": {
-      "algorithm": "argon2id",
-      "salt": "822a9c2b58ffd3bbc0ef8e6f5578c552",
+      "salt": "5c7920dbef14b0f685d948bfeb259bb8",
       "memoryKib": 65536,
-      "iterations": 2,
+      "iterations": 3,
       "parallelism": 1
     },
-    "secretKey": "d6d1dd760ef9b165bb76f4a7d08320c1",
-    "passwordKey": "6981a3dec0b64ece124ad5e0e33bac3d5befaa559d73882076e2c45cff34298f",
-    "secretKeyMaterial": "65eb72ca9be0c7a9260f27e324fe70a91c6d085c86427363545310e6d1de028f",
-    "masterKey": "0c6ad1145b5689673445f203c7c5dc944782a2091b31fb4322b1d4ba2eea2b00",
-    "privateKeyBundleKey": "d1d54fad5ef9e7fdf403480f6ef6fe1afe4694e0e127fc85d8622c08661d90e9"
+    "secretKey": "dc9b3eabd19e22508094d7e4bbca1e66",
+    "passwordKey": "2d4d172abf99046022d138a68834c60fd091295e66f0681a8c75d25e4bc4842e",
+    "secretKeyMaterial": "ede2c3eaada3326ad29a099dd056fa7fb4c761b26e96c5fb8c9c2adb8b8fdfca",
+    "masterKey": "c0afd4c0123a360af04b313b58623c70645648ec0866ade100e9f885c04b5be4",
+    "privateKeyBundleKey": "a50f7138dc41bef14af4db307ab76128b1edac5ea2d9ee29c77e5cfbe1136586"
   },
   "kdfLimits": {
     "accept": [
       {
+        "salt": "22549d522ffd31ea737feb9c4b6c5bd6",
         "memoryKib": 65536,
-        "iterations": 2
+        "iterations": 2,
+        "parallelism": 1
       },
       {
+        "salt": "22549d522ffd31ea737feb9c4b6c5bd6",
         "memoryKib": 1048576,
-        "iterations": 10
+        "iterations": 10,
+        "parallelism": 1
       }
     ],
     "refuse": [
       {
+        "salt": "22549d522ffd31ea737feb9c4b6c5bd6",
         "memoryKib": 65535,
-        "iterations": 2
+        "iterations": 2,
+        "parallelism": 1
       },
       {
+        "salt": "22549d522ffd31ea737feb9c4b6c5bd6",
         "memoryKib": 65536,
-        "iterations": 1
+        "iterations": 1,
+        "parallelism": 1
       },
       {
+        "salt": "22549d522ffd31ea737feb9c4b6c5bd6",
         "memoryKib": 1048577,
-        "iterations": 2
+        "iterations": 2,
+        "parallelism": 1
       },
       {
+        "salt": "22549d522ffd31ea737feb9c4b6c5bd6",
         "memoryKib": 65536,
-        "iterations": 11
+        "iterations": 11,
+        "parallelism": 1
+      },
+      {
+        "salt": "22549d522ffd31ea737feb9c4b6c5bd6",
+        "memoryKib": 65536,
+        "iterations": 3,
+        "parallelism": 0
+      },
+      {
+        "salt": "22549d522ffd31ea737feb9c4b6c5bd6",
+        "memoryKib": 65536,
+        "iterations": 3,
+        "parallelism": 2
+      },
+      {
+        "salt": "22549d522ffd31ea737feb9c4b6c5b",
+        "memoryKib": 65536,
+        "iterations": 3,
+        "parallelism": 1
+      },
+      {
+        "salt": "22549d522ffd31ea737feb9c4b6c5bd618",
+        "memoryKib": 65536,
+        "iterations": 3,
+        "parallelism": 1
       }
     ]
   },
   "recoveryKeys": [
     {
-      "userId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e",
+      "userId": "36231350-c1f4-5eaf-ad19-97af31f3a03d",
       "keyVersion": 1,
-      "recoveryKey": "3ae84a10ad1b5e1746c22a7a1f4d2b543da4da1f01461b7214edcc8307056cc8",
-      "recoveryKeyBundleKey": "ab80da090a0ae942c960dd67fe6662fc4cb2907f01d7b518947a11a3c6588c47",
-      "recoverySigningSeed": "bf78c5da538f3793385d5a042dcbca5f53363f2e6e2d0e9f24016ace5da921f6",
-      "recoverySigningPublicKey": "036fbb718073311dab9676de7a26de40c9a1beb67e8aa50fcb9b219eb3bb89d0"
+      "recoveryKey": "fe36cb5ccb01234187d337e52376c519a10f4d078b6deecca2159f5d24ad126a",
+      "recoveryKeyBundleKey": "93daebe50251de7478e499942fda189a9cfc2319166e98b415cce9d6a05ca534",
+      "recoverySigningSeed": "031dc6344e26d9d0fa7c817ca1de850fe3f71e2236a5d74109921b2c762db39e",
+      "recoverySigningPublicKey": "ac146e2273d215942bdd9d31f68fbe17cdf7ce8c23b98bd70c11e8176e59b654"
     },
     {
-      "userId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e",
+      "userId": "36231350-c1f4-5eaf-ad19-97af31f3a03d",
       "keyVersion": 2,
-      "recoveryKey": "feec0fc8d25565cb093ffa7cd9448127462292e27df78809572d5e481f12a961",
-      "recoveryKeyBundleKey": "e44d8315f20c11afb27cf8cec8b544550b9e4f9ad8b3958d7100efc4723d3de3",
-      "recoverySigningSeed": "ca846f16f86ac96277a040f0b6bfb9c08374171fbff37f3d86b9bf56106d0675",
-      "recoverySigningPublicKey": "9c61322b8cb52d3656b188fd2d679f82856f7c8d1657fa3197bc759fea8521d0"
+      "recoveryKey": "3f83f5549228fa99aafaf62ea98acb0cd4a6b6243207bd76afdf5ffe4b10c8e6",
+      "recoveryKeyBundleKey": "612a756cb3c2d6acefe430a5674fdaf2e1cc78efd6f2c10349ca708d56e4685e",
+      "recoverySigningSeed": "23507327fd77acfd6d9da133cf35bec59827bdb6b9df8ebb427a426823825631",
+      "recoverySigningPublicKey": "dbada00ea95a2a2a0ea0a881634be0f0cb5105ce54cefab9f250ad8ff9e07bf3"
     }
   ],
   "vaultKeys": [
     {
       "vaultId": "0192f5a3-0000-7aaa-8bbb-0123456789ab",
       "keyVersion": 1,
-      "vaultKey": "b31dcb5cf61a8cbea26872cab3e4c228bac6b1985e599af0d6a9475dbc657a15",
-      "contentKey": "3b9a6dc7bc816720092531380aa00660f27d6638b3bc25cb78e50e83bb4f9185",
-      "wrapKey": "c087a11e871968cc1054af180f25a4fd144dd4e7289745dc26e17ab88c6c9fb5",
-      "keyCommitment": "96987e0d50bed9a8248b4b452063b2abb2cda29e3d2c081af5c3de6978e10ff9"
+      "vaultKey": "04b1656df228010da37eaff2d9a94c245c95777853f9329464a11ccf787a7cc7",
+      "contentKey": "080519d467bf6489d04d69c1946720e38310638e23d15929b5f20ea0a18b2356",
+      "wrapKey": "d373bd209a74db6d8586e2e56699949c44053c4ecb2e798cc5d67abd28d92f62",
+      "keyCommitment": "813be609823bcc124f2d8384e4e86dcf9e5c8b11651c73db087156392de3e5d7"
     },
     {
       "vaultId": "0192f5a3-0000-7aaa-8bbb-0123456789ab",
       "keyVersion": 2,
-      "vaultKey": "bb7b7499d326b971172a5625ffce1dcc88817845cd99f781ad457d082d8afef4",
-      "contentKey": "063e85cd1b2ec904ff2d66cc66a07f9cce1f0a297cc93e3c151c6e36bce943d6",
-      "wrapKey": "346299bbc1cafc8365a23134b17da8c30ad43bc30cab89bb2772e62fdd63e201",
-      "keyCommitment": "e49097f4e8861b573df4f33f007015b334d8c26b9ba961a43ad5ac5e3fdd3993"
+      "vaultKey": "88f0d77213052280054ea4dee49d2007d65bf54164754d69192a63d5d22f3025",
+      "contentKey": "8598e58d5eb51753803cc64d313940c079560e43339424b0d14e829f5fcf52dc",
+      "wrapKey": "4254d25ac55fa09d7603d74954b38e6d0577a4838a0e8ca075e803fc4f7f94c3",
+      "keyCommitment": "7e11fa9abf3696997f82192b893dd42e0cd877116fc11fc22336d315765ca13c"
     },
     {
       "vaultId": "0192f5a3-0000-7aaa-8bbb-0123456789ab",
       "keyVersion": 3,
-      "vaultKey": "4fb9b0e857043cbdae7fc68b1628ba5cd1f6e0dd1818d77e8fdd8a1b07333847",
-      "contentKey": "542649618f2f396cc4de225a941b9814b3d541188bdedaa16b70cec6a4b69b37",
-      "wrapKey": "4374927991da16ab53526ac90684b3f9a3422bdeaf82fadfa503ea6334b4d5fa",
-      "keyCommitment": "a27e100a79ef1109344813b6f333952bea65874fa102301f975e550f84041c63"
-    }
-  ],
-  "keyMismatch": {
-    "note": "A key opened for version 2 that is not the committed one must be refused with key_mismatch.",
-    "vaultId": "0192f5a3-0000-7aaa-8bbb-0123456789ab",
-    "keyVersion": 2,
-    "openedKey": "a7e3a0b97b9dc0f26f895dec3493daaf6515cff7e83a33767b057fe6d7a0d034",
-    "itsCommitment": "ce1a31e35b83d6ecbe61a31f35008571c51039718918aeb5273aaa68dc719412",
-    "committed": "e49097f4e8861b573df4f33f007015b334d8c26b9ba961a43ad5ac5e3fdd3993",
-    "reason": "key_mismatch"
-  },
-  "localState": [
-    {
-      "userId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e",
-      "localStateKey": "f14f14212de6b24004923999eb383cd1e9beeb3442de16d0e82e5eac203f104c",
-      "recordKey": "d56a5682309610360fe440cb3656f65ff138d5a6ed9b3739f0a47f9cd7665265"
+      "vaultKey": "0fd1c75310d67d4bcb0f3fc072053c26c328d062af530cac1e5ddd622a1fb7e0",
+      "contentKey": "6990eb7e83bbcb77c41b9f9893c5ce24a6f486b3ab2fc015eed72ea97709984e",
+      "wrapKey": "bebd7db32cd5dea22b9aaf96abdd0c17b80bdbcd60b58d1583c7e79553b124b5",
+      "keyCommitment": "1a34b356671d6bc0e061ab12b623ada06fe481efbde4c9e9469b2bbf8dda3b68"
     },
     {
-      "userId": "0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e",
-      "localStateKey": "542e6211f4ef5b9c373721f85ab42d63fbdab441f543c81b11f5e70b5c10d095",
-      "recordKey": "22dee68ed37548e630b46d96b22dfcaa740c43609d13cc44db10a00163b3382d"
+      "vaultId": "0192f5a3-0000-7aaa-8bbb-0123456789ab",
+      "keyVersion": 4,
+      "vaultKey": "0596cd56269611d2fe0aa5c42f98b896e0d0988ce91132c2fc5b5826552759c7",
+      "contentKey": "b371fd91902a3bbfe651d1696ee5d74dbc6b44ead6a398c7a0455e501aef7176",
+      "wrapKey": "b1542fd009c520b28ccea675b1f51a628d0247d21df28f880652c03b7f6db62f",
+      "keyCommitment": "1d29ac474659ea1a3210bf2fa383441b289ec818a5c6e6aec2f1ed9efe3785e6"
+    },
+    {
+      "vaultId": "0192f5a3-0000-7aaa-8bbb-0123456789ab",
+      "keyVersion": 5,
+      "vaultKey": "cb8b5097a00a9883e31d7ffe41836cf6aec79f057b53f123492488939d50b017",
+      "contentKey": "aa719d45f3fd81eab181f8b85c6777b649688ab2e75e055624af8890254aea1d",
+      "wrapKey": "6e796fad496963995c3cfaa828f4626a6fb9537b4e183f6b3d69aff38101f5e3",
+      "keyCommitment": "05deb82adbb306232508dccfe0ea0fc67262c189a4b978ab29106b8e49b4f2a6"
+    },
+    {
+      "vaultId": "0192f5a3-0000-7aaa-8bbb-0123456789cd",
+      "keyVersion": 1,
+      "vaultKey": "a1af23a4435b24bf3f6251556ebdd9a199fa3aeced86852bece93052025a36c4",
+      "contentKey": "b29732ac1a9da2fa90ff19083c49163690dee7f53c7241ce17c2a9709fa0ef88",
+      "wrapKey": "af61a9f892a8c4a58ceefbdcc09d2da30723a6f43d280fd9ff9aefcc541e8cbd",
+      "keyCommitment": "9714d02f1291b539d37e430856aa43ed399cd1db7f4f4f715d17af21a6f5ea58"
+    },
+    {
+      "vaultId": "0192f5a3-0000-7aaa-8bbb-0123456789cd",
+      "keyVersion": 2,
+      "vaultKey": "4819c6c7b30d20e140f016e1b0e9600d9671e359f43accd489b00d588eb7e4c7",
+      "contentKey": "c44612091e8bef8630292fb5780bd859a5f30f552d4efa6aee881ca7fa03f61e",
+      "wrapKey": "5e1ebe30c29bd99c09cb564d5e24230ad67b8120e1f36828ae6174f05400b91f",
+      "keyCommitment": "8b8cca0922f93bc87cd108e9ced04c22c20cff3c8d792dd174981727b9dc367c"
+    },
+    {
+      "vaultId": "0192f5a3-0000-7aaa-8bbb-0123456789cd",
+      "keyVersion": 3,
+      "vaultKey": "8a8146ffecaf51fce40b82712f107e55bde56f3a7250d38f92bd89b7ef5a059b",
+      "contentKey": "fb16eaf92d679ec106ac46381355ca0e84d78f641398c097170d4a69a1c98556",
+      "wrapKey": "524228135645f3ab604e75a1b6af363a6cf18f6bc85346d197450940d82c5b6c",
+      "keyCommitment": "8f355396ad4100c9c0cea6bff769d28925643d69bfd184dd49872f002a1be318"
+    },
+    {
+      "vaultId": "0192f5a3-0000-7aaa-8bbb-0123456789cd",
+      "keyVersion": 4,
+      "vaultKey": "974444c72259ae2a2085d9eb1d38ac8957126ba65d792278b551dae4c68f3423",
+      "contentKey": "9b7c5c52de3b4f2ed8b422dad9e525924bd86474551bbb5555d966c7c800a4c9",
+      "wrapKey": "6beeb24013609ed8ff8c8064539ae37d8d012ad2d729927af67c4c217e0aa2a4",
+      "keyCommitment": "2dd9204cfb1b92a8044a668a3746b74d16c3a031c7d723350ad3cbd7be5b2c37"
+    },
+    {
+      "vaultId": "0192f5a3-0000-7aaa-8bbb-0123456789cd",
+      "keyVersion": 5,
+      "vaultKey": "052d23cc3291b2875de7500e977c46425442bdc1b203c740830c12f509d881b4",
+      "contentKey": "359d2af5f8d498dd08e281f66be8c9f503bb9a73902cd9e6659f0ee3a861436a",
+      "wrapKey": "ff3abe723b0d0f128d6e28214cbb21882650f29258164a10795e7d8d9f45185e",
+      "keyCommitment": "d830675e990aadf5b39ffd24ccfcdd6a49d7c5b0fbcbca1c8af72a1bb550be04"
+    }
+  ],
+  "localState": [
+    {
+      "userId": "36231350-c1f4-5eaf-ad19-97af31f3a03d",
+      "localStateKey": "959c9a5e3d75f3ce306caa273f736bb007ce379dba727d1f0e70eebf00e7ed64",
+      "recordKey": "e55d00be5ae65157fce6d3685636fb33b3cfdefdf01d8c2a5054d1709dba11fc"
+    },
+    {
+      "userId": "36231350-c1f4-5eaf-ad19-97af31f3a03d",
+      "localStateKey": "24ec19af9e4a2c43dd341072589f07f1a1d5a4d4963177cdff6dfaa697f40c4a",
+      "recordKey": "2e0a03757e149357fcd8b75d07ad2990e33e75824ca718b216667c405ba81f32"
     }
   ]
 }

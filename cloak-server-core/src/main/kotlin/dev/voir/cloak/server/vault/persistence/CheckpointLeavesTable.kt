@@ -60,6 +60,8 @@ internal object CheckpointLeavesTable : Table("cloak.checkpoint_leaves") {
             sectionName,
             filterCondition = { untilSeq.isNull() },
         )
+        index("ix_checkpoint_leaves__vault_id_from_seq", false, vaultId, fromSeq)
+        index("ix_checkpoint_leaves__vault_id_until_seq", false, vaultId, untilSeq)
         check("ck_checkpoint_leaves__span") { SqlCondition("until_seq is null or until_seq > from_seq") }
         check("ck_checkpoint_leaves__write_hash_length") { SqlCondition("octet_length(write_hash) = 32") }
         check("ck_checkpoint_leaves__section_name_format") { SqlCondition("section_name ~ '^[a-z][a-z0-9_]{0,63}$'") }

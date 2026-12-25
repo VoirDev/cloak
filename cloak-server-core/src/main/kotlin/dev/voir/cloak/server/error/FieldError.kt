@@ -3,7 +3,7 @@ package dev.voir.cloak.server.error
 /**
  * One violated rule of a `validation_failed` problem.
  *
- * @property pointer JSON Pointer into the request body, such as `/grants/0/wrappedKey`, or
+ * @property pointer JSON Pointer into the request body, such as `/changes/0/log/role`, or
  *   `#/query/<name>` for a query parameter.
  * @property code Violated rule, such as `size`, `pattern`, `format` or `duplicate`.
  * @property message Human-readable explanation; not for display logic.

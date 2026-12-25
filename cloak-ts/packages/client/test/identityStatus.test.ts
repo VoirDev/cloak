@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { createCloakClient, isCloakApiError, type CloakClient } from '../src/index.ts';
+import {
+  createCloakClient,
+  createMemoryStorage,
+  isCloakApiError,
+  type CloakClient,
+} from '../src/index.ts';
 
 /** A client whose server answers every request with [answer], counting requests. */
 function clientAnswering(answer: (request: Request) => Response | Promise<Response>): {
@@ -10,6 +15,7 @@ function clientAnswering(answer: (request: Request) => Response | Promise<Respon
   let count = 0;
   const client = createCloakClient({
     baseUrl: 'http://cloak.test/cloak/v1',
+    storage: createMemoryStorage(),
     fetch: (input, init) => {
       count += 1;
       return Promise.resolve(answer(new Request(input, init)));
@@ -78,6 +84,7 @@ describe('identityStatus', () => {
 
     const offline = createCloakClient({
       baseUrl: 'http://cloak.test/cloak/v1',
+      storage: createMemoryStorage(),
       fetch: () => Promise.reject(new TypeError('Network error')),
     });
     await expect(offline.identityStatus()).rejects.toSatisfy(
@@ -89,6 +96,7 @@ describe('identityStatus', () => {
     const controller = new AbortController();
     const client = createCloakClient({
       baseUrl: 'http://cloak.test/cloak/v1',
+      storage: createMemoryStorage(),
       fetch: (input, init) => {
         const { signal } = new Request(input, init);
         return new Promise((_resolve, reject) => {

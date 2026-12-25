@@ -29,6 +29,9 @@ dependencies {
 }
 
 tasks.test {
-    // The OpenAPI contract every response is validated against.
-    systemProperty("cloak.openapi", layout.projectDirectory.file("../cloak-protocol/openapi/cloak-api.v1.yaml").asFile.path)
+    // The OpenAPI contract every response is validated against. The file is an input, so a changed
+    // contract runs the tests again; its place on this machine is not.
+    val contract = layout.projectDirectory.file("../cloak-protocol/openapi/cloak-api.v1.yaml")
+    inputs.file(contract).withPropertyName("contract").withPathSensitivity(PathSensitivity.NONE)
+    jvmArgumentProviders += CommandLineArgumentProvider { listOf("-Dcloak.openapi=${contract.asFile.path}") }
 }

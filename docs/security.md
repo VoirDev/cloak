@@ -1,101 +1,109 @@
 # Security model
 
-What Cloak protects against, what your application must do for those protections to hold, and
-what stays your risk. The protocol's own account is [`PROTOCOL.md`](../cloak-protocol/PROTOCOL.md)
-§1 and §16; this page is the integrator's view of it.
+What Cloak protects against, who is responsible for what, and what stays your risk. The protocol's
+own account is [`PROTOCOL.md`](../cloak-protocol/PROTOCOL.md) §1 and §16.
 
-## Who Cloak assumes is hostile
+## Whom it protects against
 
-- **Your server**, including the Cloak tables, the host application and its operators. It may
-  return any response, replay old ones, hide data, and act together with a former or current
-  member. Host authentication only tells Cloak who is calling; Cloak does not trust it for access.
-- **Former members and people whose identity keys leaked**, alone or with the server.
-- **Local storage** on the device: it may lose, roll back or tamper with what the client keeps.
+| Who                                 | What holds                                                        | What cannot                                                                                |
+| ----------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| An outsider                         | Reads and writes nothing                                          |                                                                                            |
+| A thief of the server's database    | Cannot read content                                               | People, roles, sizes, times and section names are visible                                  |
+| A hacked or lying server            | Cannot read content, forge a change, or add a member              | Can refuse to answer, hide what is new, and show old data to a device that never saw newer |
+| A former member, honest server      | Reads and writes nothing from the moment access ends              | Knows what they saw                                                                        |
+| A former member with a lying server | Gets no key made afterwards; adds nothing once the key is rotated | Reads and can back-date until the rotation (`PROTOCOL.md` §16)                             |
+| A thief of a user's keys            | Loses every right once the keys are replaced                      | Has read everything the user could                                                         |
+| A thief of an unlocked device       | Cannot replace the keys, hand a vault over or delete the account  | Can do all else the user can                                                               |
 
-## What holds against them
+What makes it hold:
 
-On the history a device is shown:
+- Every change to members, roles and keys, every write and every deletion is signed by the person
+  who made it, and every reader checks the signature and whether they had the right.
+- A vault key is used only when it matches the commitment in the signed log, so nobody can hand out
+  a key of their choosing.
+- People's keys are pinned. Other keys under the same name raise an alarm.
+- A device refuses anything older than what it has seen.
+- The recovery code, which no device keeps, is needed for what hands everything over or ends it:
+  replacing keys, passing a vault on, deleting the account.
 
-- Section content is readable only by members of its vault. The server never sees plaintext,
-  vault keys or private keys.
-- The server cannot hand anyone a vault key of its choosing, add a member nobody authorized, or
-  swap the keys of a person a device has pinned.
-- Every change to members, roles and keys is signed by someone who held the needed role, and
-  every member's client checks it.
-- Content is accepted only from someone who was an editor when they wrote it, and stays accepted
-  after they lose that right only if a signed checkpoint holds it. A removed or demoted editor
-  cannot add content, not even backdated.
-- A section counts only where its node's owner put the node: in its home vault, or in a vault the
-  owner shared its name into. Nobody else can make a node's sections count anywhere, and a client
-  writes no content where its node does not live.
-- Changing a user's credentials, deleting their account and deleting a vault need the user's
-  signature; the host's session alone cannot do them.
-- A device refuses a vault log or a section older than one it has seen, and another version of
-  something it has seen.
-- After a key replacement is recorded in a vault, the old identity keys have no rights there.
+## Who is responsible for what
 
-The client's hostile-server suite
-([`maliciousServer.e2e.ts`](../cloak-ts/packages/client/test/maliciousServer.e2e.ts)) puts a lying
-server in front of real clients and shows it failing to hand out a vault key of its choosing, add
-a member nobody authorized, swap a pinned person's keys, get a demoted editor's backdated write or
-a write signed with replaced keys accepted, make a write stand by claiming nodes were created, or
-roll back or fork a vault log or a section a device has seen. The rest is tested where it is
-enforced: the log rules against the protocol's negative vectors in `@voirdev/cloak-crypto`'s
-tests and the server core's `ProtocolVectorsTest`, and the section reading rules against them in
-the former; where a node's
-sections count in the core's `NodeEntriesTest` and `NodeAccessTest` and the client's
-`client.e2e.ts`; the user's signature on credentials changes, account deletion and vault deletion
-in the core's `IdentityOperationsTest`, `IdentityDeletionTest` and `VaultDeletionTest`; and the
-rights of replaced keys in its `MemberOperationsTest`. Content and keys stay on the device because
-the client encrypts and seals them there, in the formats the vectors fix (`PROTOCOL.md` §4, §6).
+Three sides: the **library** (Cloak's client and server modules), the **application** (the screens a
+person sees) and the **host** (your backend). Where the border runs:
 
-## What your application must do
+- What mathematics can check, the library does, and gives no way around it.
+- What needs a person's decision, the application asks. The library refuses until there is one.
+- Identity, contracts and infrastructure are the host's.
 
-| Do                                                                                                                                               | Why                                                                                                                                                                                                                                                               |
-| ------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Persist `CloakStorage` (`createIndexedDbStorage()` or your own)                                                                                  | Pins, verified heads and section marks are how a device catches rollbacks, forks and key swaps. The in-memory default forgets them on reload                                                                                                                      |
-| Show fingerprints and let users confirm them before adding someone new (`fingerprint`, `fingerprintOf`, `confirmFingerprint`)                    | Without a confirmed fingerprint, the server could give its own keys for a person the device never met; Cloak refuses with `CloakFingerprintRequiredError` until the user confirms                                                                                 |
-| Show `CloakKeyChangedError`, `CloakVaultLogError` and refused sections to the user, never retry them silently                                    | They mean the server, or someone with it, is lying. Nothing it returned is used                                                                                                                                                                                   |
-| Rotate when `rotationDue` is set, and right after removing someone                                                                               | Someone who left or replaced their keys still knows the current vault key until a rotation                                                                                                                                                                        |
-| Give users the recovery kit at registration and make them keep it                                                                                | Without the recovery key, a lost password or secret key loses the data, and leaked keys cannot be replaced                                                                                                                                                        |
-| Treat section content as untrusted input and validate it                                                                                         | It is whatever a member wrote; Cloak returns it as `unknown`                                                                                                                                                                                                      |
-| Serve the web client with integrity you can check independently, or ship native clients                                                          | Code the server delivers can leak the password; the protocol cannot defend against the code that runs it                                                                                                                                                          |
-| Keep your own authentication sound                                                                                                               | Cloak takes the user id from `CloakPrincipalResolver`; someone who can sign in as a user can act as them in Cloak once they also have the password and secret key                                                                                                 |
-| Make `CloakPrincipalResolver` return an id unique across every identity provider the host accepts, never one taken from a header the client sets | An OIDC `sub` is unique only within its issuer, so two providers can give two people the same one; whoever chooses the id acts as that user                                                                                                                       |
-| Normalize host user ids, such as their case, before handing them to Cloak                                                                        | Cloak compares them byte for byte (`PROTOCOL.md` §5.0): two spellings of one user are two users, and an id the host's authentication spells differently names nobody                                                                                              |
-| With cookie authentication, keep a credentialed CORS policy that allows only trusted origins, and accept no `text/plain` bodies                  | A page on another origin can send a `text/plain` request with the user's cookies and without a CORS preflight. Cloak's own converter reads its bodies only as JSON; a host converter that also reads them from `text/plain` would let such a page act as the user |
-| Pass the vaults the user chose to `addMemberToVaults` and `removeFromVaults`, never a list taken from the server alone                           | Which vaults form a project is the host's unsigned record; a server that added a vault to it would get people added there                                                                                                                                         |
-| Let users accept vaults themselves (`listVaults({ pending: true })`, `acceptVault`, `acceptInvitationsFrom`)                                     | Until a user accepts, a vault is not listed for them and the host's access checks do not count it, so nobody is placed in vaults unasked. An accepted vault vouches for the keys of the people in it                                                              |
-| Create a node only when the user creates its record, and keep its `NodeRef` beside the record                                                    | A node's home decides who reads its secrets; a server that named the home of an existing record would otherwise get a new secret written where it chose                                                                                                           |
-| Never show one user what another can read (`access.readableNodes`, `readableSections`, `canRead`)                                                | Who shares what with whom is private. These answers follow the owners' signed node entries in the vaults the user accepted, and are about that user alone                                                                                                         |
-| Call `requestPersistentStorage()` after sign-in and warn when it is denied                                                                       | A browser that evicts the store makes the device forget its pins and verified heads, so it no longer catches rollbacks and key swaps                                                                                                                              |
-| Close sessions on sign-out and when the app locks (`session.close()`)                                                                            | Keys stay in the page's memory for as long as a session is open                                                                                                                                                                                                   |
-| Never restore the `cloak` schema to an older point; keep it durable with replication and point-in-time recovery                                  | Clients refuse a server that went back in time as a rollback; the only way out is each device forgetting the vault or the user. Backups of the data are its owners' job: they read it in plaintext                                                                |
-| Use account deletion for leaving, key replacement for leaks                                                                                      | Deleting an identity, by the user or by the host, does not revoke its keys: what they signed stays valid and they keep the vault keys they knew until admins remove them and rotate                                                                               |
+| Matter                           | Library                                                                                                     | Application                                                                  | Host                                                                                              | If forgotten                                             |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Who is calling                   | Takes the id                                                                                                |                                                                              | **Sign-in and second factor.** An id that never changes, is never reused and is no e-mail address | Someone gets another person's account                    |
+| Encryption, signatures, checks   | **All of it**                                                                                               | Never works around a refusal                                                 |                                                                                                   |                                                          |
+| Codes                            | Makes them; finishes only once the recovery code was typed back                                             | **Shows them** and says what each is for                                     | Never asks for them                                                                               | A forgotten password loses everything                    |
+| Fingerprints                     | Refuses to add a stranger without one                                                                       | **A screen to compare**, in person or by QR code                             |                                                                                                   | Trusting keys the server chose                           |
+| Invitations                      | Keeps the records from them until they accept                                                               | Shows "accept" and "decline", and to admins **who has not answered yet**     | Sends the message                                                                                 | A forgotten invitation stays open                        |
+| Unfinished work                  | One list, and finishes what needs no decision                                                               | Shows what is left                                                           |                                                                                                   | Some vaults stay on an old key                           |
+| What cannot be undone            | Asks for the recovery code where it is needed                                                               | **Asks "are you sure?"**, for deleting a vault above all                     |                                                                                                   | One click erases a vault for everyone                    |
+| After a theft                    | Ends the old keys; shared vaults wait until the user accepts them anew                                      | **Leads the user through it**, reminds them to change the secrets themselves | **Ends all other sign-ins**                                                                       | The thief goes on reading                                |
+| Someone leaves the company       | Names the vaults they own                                                                                   | "Hand over", "Delete"                                                        | **Closes the sign-in only after** the owner handed over or deleted their vaults                   | A vault without a usable owner, which nobody can pass on |
+| Names of vaults                  | Does not know them; gives the verified members                                                              | **Shows the members beside the name**, also before saving                    | Keeps the name                                                                                    | A password lands in the wrong vault                      |
+| Where a record is                | The verified list                                                                                           | Takes addresses from it                                                      | Its own record is only a hint                                                                     | The server slips in another vault                        |
+| Removing a record as the service | Removes it and says clearly what happened                                                                   |                                                                              | **Decides**; takes the person and the address from its own data, never from a request             | Someone else's record is erased                          |
+| Two databases                    | Repeating with the same id is safe                                                                          |                                                                              | Creating: own row first. Deleting: Cloak first                                                    | Orphans                                                  |
+| Old versions, trash              | None                                                                                                        | Says so                                                                      |                                                                                                   | An editor deletes everything, and nothing brings it back |
+| Content from others              | Returns it as unchecked data                                                                                | **Checks its shape**, never inserts it as HTML                               |                                                                                                   | A member's record runs code                              |
+| The device's memory              | Encrypts it                                                                                                 | Asks for persistent storage, closes the session on sign-out                  |                                                                                                   | A rollback goes unnoticed                                |
+| Frequency and space              | Bounds sizes; does not start without the host's guard, which it tells who, which vault and how many changes |                                                                              | **Limits how often** a person writes, per vault too; disk quotas                                  | One member writes without end: no rotation gets through  |
+| Database and releases            | Tables and migrations                                                                                       | A client of the same release                                                 | **TLS, CSRF, backups. Never restores an old database**                                            | Every device believes it is under attack                 |
+| The application's code           | Cannot protect it                                                                                           |                                                                              | **Delivers it untampered**                                                                        | Whoever changes it reads everything                      |
+
+More for the host:
+
+- **User ids.** Unique across every identity provider you accept: an OIDC `sub` is unique only
+  within its issuer. Compared byte for byte, so normalize their case yourself. Never taken from a
+  header the client sets.
+- **Cookies.** Allow only trusted origins in a credentialed CORS policy, and accept no `text/plain`
+  bodies.
+- **Access answers** (`access.canRead` and the others) are about one user. Never show one person
+  what another can read.
+- **Erasure.** Offer users who lost their recovery code a way to ask for it, and check strongly who
+  asks: `identity.erase` and `vaults.erase` need no signature and cannot be undone. Have shared
+  vaults handed over first.
 
 ## What stays your risk
 
-- **Metadata.** The server sees vaults, members and roles, who added whom and which vaults they
-  accepted, node ids, owners, homes, keys and types, which names of a node are shared into which
-  vault, section names, which vault each section is in, sizes rounded up to 256 bytes, and access
-  times. Name sections and types by category, never by content, and use node keys that say nothing,
-  such as your own record ids.
-- **Branches.** The server can keep a device on its own branch of a vault's history from some
-  point on; there, someone who was an admin at that point can act as admin with it. The branch
-  shows when the device reads a write made on the real history, which the server may never serve.
-- **Who has an identity.** Any signed-in user can learn whether a host user id has a Cloak
-  identity, and whether it was deleted: adding people needs their keys, which `getUserKeys` and
-  `batchGetUserKeys` serve by the user id derived from the host's id. Limit how often one caller
-  asks with a `CloakRequestGuard`, which sees each request's caller and `operationId`.
-- **First contact.** A person added without a confirmed fingerprint gets the keys a vault the user
-  accepted commits for them: as trustworthy as that vault's admins, who may have added them with
-  the server's keys.
-- **Hidden sections.** A section the server hides from a checkpoint's author is left out of it, and
-  its current write stops being accepted until someone writes it again. Content is hidden, never
-  forged.
-- **Availability.** The server can delete or withhold anything.
-- **Deletion marks.** Whether a person is deleted is the server's word. A client only does less
-  because of it, such as not sealing vault keys to them, but an admin who trusts a false mark may
-  remove a member who was not deleted.
-- **What people saw.** What a person decrypted before losing access stays with them, and so does
-  old ciphertext they kept.
+`PROTOCOL.md` §16 has the full account.
+
+- **A lying server hides what is new**: a change, a deletion, a departure, a rotation. A device that
+  has not seen it cannot tell. A phone kept from a rotation goes on writing under the old key.
+- **Between a departure and the rotation**, the one who left can, with such a server, read and
+  back-date. What gets into the checkpoint stays. Such a server can also put the rotation off.
+- **Until a user's new keys are recorded in a vault**, whoever has the old ones can, with such a
+  server, act there as that user: an admin's old keys can add an accomplice. The user's client shows
+  the members before the vault is accepted anew.
+- **Old keys of a former admin**, with such a server, can show a device that never saw the departure
+  a false history from before it.
+- **An owner who is gone** without handing over cannot be replaced: the members need a new vault.
+- **An altered application** sees everything, the codes included. The recovery code is typed when a
+  vault is handed over and an account deleted; spyware gets the strongest code at that moment.
+- **A device without memory** that makes a checkpoint confirms what the server showed it.
+- **An admin working with the server** can bring back an old version of a section under its writer's
+  name.
+- **Any editor** can overwrite or delete everything in the vault, and use up its limits for good.
+  Give each person the weakest role that does the job.
+- **An old recovery code** someone has seen lets them, with such a server, show a device that does
+  not know the newest keys false ones. Destroy it after a replacement. Someone whose code was seen
+  while the server may have been hacked starts anew under another name, and is invited again
+  (`PROTOCOL.md` §5.0).
+- **Dates** of entries and writes are the server's word.
+- **Names of vaults** are the host's. A hacked server can swap two of them; the verified members
+  beside the name give it away.
+- **Metadata**: the server sees vaults, members, roles, who invited whom, section names, record ids,
+  sizes rounded up to 256 bytes and times. Any signed-in user can learn whether a host user id has a
+  Cloak identity. Name sections by category, never by content.
+- **Availability**: the server can delete or withhold anything. Keep copies where losing data would
+  matter.
+
+Cloak is experimental. The API, the protocol and stored data may change with any release before
+1.0.0, and it may have security holes nobody has found yet. If you find one, please [report
+it](../SECURITY.md).

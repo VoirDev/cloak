@@ -40,7 +40,7 @@
     "typecheck": "pnpm generate:check && tsc -p tsconfig.json",
     "test": "vitest run",
     "test:e2e": "vitest run --config vitest.e2e.config.ts",
-    "build": "tsc -p tsconfig.build.json"
+    "build": "rm -rf dist && tsc -p tsconfig.build.json"
   },
   "dependencies": {
     "@voirdev/cloak-crypto": "workspace:*",

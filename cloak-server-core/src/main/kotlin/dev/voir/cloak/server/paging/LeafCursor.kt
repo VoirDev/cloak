@@ -1,7 +1,7 @@
 package dev.voir.cloak.server.paging
 
 import dev.voir.cloak.server.error.CloakException
-import dev.voir.cloak.server.section.domain.NodeId
+import dev.voir.cloak.server.node.domain.NodeId
 import dev.voir.cloak.server.section.domain.SectionName
 import dev.voir.cloak.server.vault.persistence.LeafPosition
 import java.nio.BufferUnderflowException

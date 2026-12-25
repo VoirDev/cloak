@@ -6,13 +6,14 @@ import dev.voir.cloak.server.identity.domain.KdfParams
 import dev.voir.cloak.server.identity.domain.KeyStatement
 import dev.voir.cloak.server.identity.domain.PublicKeys
 import dev.voir.cloak.server.identity.domain.UserId
+import dev.voir.cloak.server.persistence.inChunks
 import dev.voir.cloak.server.persistence.toByteString
 import kotlinx.io.bytestring.ByteString
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
-import org.jetbrains.exposed.v1.core.between
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.plus
@@ -57,20 +58,52 @@ internal object IdentityRepository {
     }
 
     /**
-     * Returns users' current key versions.
+     * Reads accounts, deleted ones included.
      *
      * @param userIds Users.
-     * @param lock Whether to hold a shared lock on their rows for the rest of the transaction, so a
-     *   key replacement cannot commit between a check and what relies on it.
-     * @return Current version by user; users without an identity are absent.
+     * @param lock How to lock their rows, in id order, for the rest of the transaction; `null` to only
+     *   read them.
+     * @return The accounts by user, as they are once locked; users who never registered are absent.
      */
-    fun currentKeyVersions(userIds: Collection<UserId>, lock: Boolean = false): Map<UserId, Int> {
-        if (userIds.isEmpty()) return emptyMap()
-        val query = IdentitiesTable.select(IdentitiesTable.userId, IdentitiesTable.keyVersion)
-            .where { IdentitiesTable.userId inList userIds.map(UserId::value) }
-        if (lock) query.forUpdate(ForUpdateOption.PostgreSQL.ForShare())
-        return query.associate { UserId(it[IdentitiesTable.userId]) to it[IdentitiesTable.keyVersion] }
-    }
+    fun accounts(userIds: Collection<UserId>, lock: IdentityLock? = null): Map<UserId, Account> =
+        userIds.distinct().sortedBy(UserId::value).inChunks { chunk ->
+            val query = IdentitiesTable
+                .select(
+                    IdentitiesTable.userId,
+                    IdentitiesTable.keyVersion,
+                    IdentitiesTable.credentialsVersion,
+                    IdentitiesTable.deletedAt,
+                )
+                .where { IdentitiesTable.userId inList chunk.map(UserId::value) }
+                .orderBy(IdentitiesTable.userId)
+            when (lock) {
+                null -> query
+                IdentityLock.SHARED -> query.forUpdate(ForUpdateOption.PostgreSQL.ForKeyShare)
+                IdentityLock.EXCLUSIVE -> query.forUpdate(ForUpdateOption.PostgreSQL.ForUpdate())
+            }.map { it.toAccount() }
+        }.associateBy(Account::userId)
+
+    /**
+     * Reads one account.
+     *
+     * @param userId The user.
+     * @param lock How to lock its row; `null` to only read it.
+     * @return The account, also when it is deleted; `null` for a user who never registered.
+     */
+    fun account(userId: UserId, lock: IdentityLock? = null): Account? = accounts(listOf(userId), lock)[userId]
+
+    /**
+     * Loads named key versions.
+     *
+     * @param versions Users with a key version each.
+     * @return The keys of those that exist.
+     */
+    fun keys(versions: Collection<Pair<UserId, Int>>): Map<Pair<UserId, Int>, PublicKeys> =
+        versions.distinct().inChunks { chunk ->
+            IdentityKeysTable.selectAll()
+                .where { (IdentityKeysTable.userId to IdentityKeysTable.keyVersion) inList chunk.map { it.first.value to it.second } }
+                .map { it.toPublicKeys() }
+        }.associateBy { it.userId to it.keyVersion }
 
     /**
      * Loads one key version.
@@ -84,21 +117,6 @@ internal object IdentityRepository {
             .where { (IdentityKeysTable.userId eq userId.value) and (IdentityKeysTable.keyVersion eq keyVersion) }
             .singleOrNull()
             ?.toPublicKeys()
-
-    /**
-     * Counts a user's stored key versions within a range, in one query.
-     *
-     * @param userId Owner.
-     * @param keyVersions The range.
-     * @return How many of its versions are stored.
-     */
-    fun countKeys(userId: UserId, keyVersions: IntRange): Long =
-        IdentityKeysTable.select(IdentityKeysTable.keyVersion)
-            .where {
-                (IdentityKeysTable.userId eq userId.value) and
-                    (IdentityKeysTable.keyVersion.between(keyVersions.first, keyVersions.last))
-            }
-            .count()
 
     /**
      * Loads every key version of several users, oldest first, in one query.
@@ -129,83 +147,8 @@ internal object IdentityRepository {
     }
 
     /**
-     * Tells whether a user's identity is deleted.
-     *
-     * @param userId User.
-     * @param lock Whether to hold a key-share lock on the row for the rest of the transaction, so an
-     *   erasure, which locks the row for update, cannot commit until the transaction ends.
-     * @return Whether the identity is a tombstone; `false` when the user never registered.
-     */
-    fun isDeleted(userId: UserId, lock: Boolean): Boolean {
-        val query = IdentitiesTable.select(IdentitiesTable.deletedAt).where { IdentitiesTable.userId eq userId.value }
-        if (lock) query.forUpdate(ForUpdateOption.PostgreSQL.ForKeyShare)
-        return query.singleOrNull()?.get(IdentitiesTable.deletedAt) != null
-    }
-
-    /**
-     * Tells whether a user has an identity that is not deleted, holding a key-share lock on its row
-     * for the rest of the transaction, so its deletion, which locks the row for update, waits for
-     * what the transaction stores about the user.
-     *
-     * @param userId User.
-     * @return Whether the user is registered and not deleted.
-     */
-    fun isLive(userId: UserId): Boolean =
-        IdentitiesTable.select(IdentitiesTable.deletedAt)
-            .where { IdentitiesTable.userId eq userId.value }
-            .forUpdate(ForUpdateOption.PostgreSQL.ForKeyShare)
-            .singleOrNull()
-            ?.let { it[IdentitiesTable.deletedAt] == null } ?: false
-
-    /**
-     * Locks a user's identity row so that additions of the user to vaults run one at a time,
-     * whichever vaults they are, and their counts of pending invitations stay exact. The lock is
-     * no-key-update: it waits for and blocks other additions, key replacements and deletions of the
-     * user, never the key-share lock every request of the user starts with. Take it before any
-     * shared lock on the row, which it would otherwise have to upgrade.
-     *
-     * @param userId The user to be added.
-     */
-    fun lockForInvitation(userId: UserId) {
-        IdentitiesTable.select(IdentitiesTable.userId)
-            .where { IdentitiesTable.userId eq userId.value }
-            .forUpdate(ForUpdateOption.PostgreSQL.ForNoKeyUpdate())
-            .toList()
-    }
-
-    /**
-     * Returns which of some users are deleted.
-     *
-     * @param userIds Users.
-     * @param lock Whether to hold a key-share lock on their rows for the rest of the transaction.
-     * @return The deleted ones.
-     */
-    fun deleted(userIds: Collection<UserId>, lock: Boolean = false): Set<UserId> {
-        if (userIds.isEmpty()) return emptySet()
-        val query = IdentitiesTable.select(IdentitiesTable.userId, IdentitiesTable.deletedAt)
-            .where { IdentitiesTable.userId inList userIds.map(UserId::value) }
-        if (lock) query.forUpdate(ForUpdateOption.PostgreSQL.ForKeyShare)
-        return query.filter { it[IdentitiesTable.deletedAt] != null }.map { UserId(it[IdentitiesTable.userId]) }.toSet()
-    }
-
-    /**
-     * Locks an identity for update, for its deletion, before any vault: every request holds its
-     * caller's row in key-share mode, so this waits for the user's requests in progress and keeps
-     * new ones, and every addition of the user to a vault, out until the transaction ends.
-     *
-     * @param userId User.
-     * @return Whether the identity is deleted; `null` when the user never registered.
-     */
-    fun lockForUpdate(userId: UserId): Boolean? =
-        IdentitiesTable.select(IdentitiesTable.deletedAt)
-            .where { IdentitiesTable.userId eq userId.value }
-            .forUpdate(ForUpdateOption.PostgreSQL.ForUpdate())
-            .singleOrNull()
-            ?.let { it[IdentitiesTable.deletedAt] != null }
-
-    /**
      * Turns an identity into a tombstone (`PROTOCOL.md` §5.7): erases its host user id, KDF
-     * parameters and both bundles. Its key versions stay. Lock it with [lockForUpdate] first; a
+     * parameters and both bundles. Its key versions stay. Lock it exclusively first; a
      * tombstone stays as it is.
      *
      * @param userId User.
@@ -272,10 +215,9 @@ internal object IdentityRepository {
      * ([insertIdentity], [advanceKeys]), so its primary key is free.
      *
      * @param statement The verified statement.
-     * @param keysDigest `keysDigest` of the version.
      * @return Whether it was stored; `false` when its signing key is taken.
      */
-    fun insertStatement(statement: KeyStatement, keysDigest: ByteString): Boolean {
+    fun insertStatement(statement: KeyStatement): Boolean {
         val keys = statement.keys
         return IdentityKeysTable.insertIgnore {
             it[userId] = keys.userId.value
@@ -284,7 +226,6 @@ internal object IdentityRepository {
             it[encryptionPublicKey] = keys.encryptionPublicKey.toByteArray()
             it[signingPublicKey] = keys.signingPublicKey.toByteArray()
             it[recoverySigningPublicKey] = keys.recoverySigningPublicKey.toByteArray()
-            it[IdentityKeysTable.keysDigest] = keysDigest.toByteArray()
             it[previousKeysDigest] = statement.previousKeysDigest?.toByteArray()
             it[signature] = statement.signature.toByteArray()
             it[recoverySignature] = statement.recoverySignature?.toByteArray()
@@ -293,58 +234,46 @@ internal object IdentityRepository {
     }
 
     /**
-     * Replaces the private key bundle and KDF parameters when the credentials version is still
-     * [expectedVersion].
+     * Replaces the private key bundle and KDF parameters. Lock the identity exclusively first.
      *
      * @param userId Owner.
-     * @param expectedVersion Version the client read.
+     * @param credentialsVersion The new credentials version.
      * @param kdf New KDF parameters.
      * @param privateKeyBundle New bundle.
      * @param now Update instant.
-     * @return Whether the row was updated; `false` means the version moved on.
      */
-    fun updateCredentials(userId: UserId, expectedVersion: Int, kdf: KdfParams, privateKeyBundle: ByteString, now: Instant): Boolean =
-        IdentitiesTable.update(
-            where = { (IdentitiesTable.userId eq userId.value) and (IdentitiesTable.credentialsVersion eq expectedVersion) },
-        ) {
+    fun updateCredentials(userId: UserId, credentialsVersion: Int, kdf: KdfParams, privateKeyBundle: ByteString, now: Instant) {
+        IdentitiesTable.update(where = { IdentitiesTable.userId eq userId.value }) {
             it.setKdf(kdf)
             it[IdentitiesTable.privateKeyBundle] = privateKeyBundle.toByteArray()
-            it[credentialsVersion] = expectedVersion + 1
+            it[IdentitiesTable.credentialsVersion] = credentialsVersion
             it[updatedAt] = now
-        } == 1
+        }
+    }
 
     /**
-     * Moves an identity to its next key version when it is still at [expectedKeyVersion], with the
-     * new bundles; insert the new statement right after.
+     * Moves an identity to its next key version with the new bundles; insert the new statement right
+     * after. Lock the identity exclusively first.
      *
      * @param userId Owner.
-     * @param expectedKeyVersion Version the new one follows.
+     * @param keyVersion The new key version.
      * @param kdf New KDF parameters.
      * @param privateKeyBundle New bundle under the master key.
      * @param recoveryKeyBundle New bundle under the recovery key.
      * @param now Update instant.
-     * @return Whether the row was updated; `false` means the keys moved on.
      */
-    fun advanceKeys(
-        userId: UserId,
-        expectedKeyVersion: Int,
-        kdf: KdfParams,
-        privateKeyBundle: ByteString,
-        recoveryKeyBundle: ByteString,
-        now: Instant,
-    ): Boolean =
-        IdentitiesTable.update(
-            where = { (IdentitiesTable.userId eq userId.value) and (IdentitiesTable.keyVersion eq expectedKeyVersion) },
-        ) {
-            it[keyVersion] = expectedKeyVersion + 1
+    fun advanceKeys(userId: UserId, keyVersion: Int, kdf: KdfParams, privateKeyBundle: ByteString, recoveryKeyBundle: ByteString, now: Instant) {
+        IdentitiesTable.update(where = { IdentitiesTable.userId eq userId.value }) {
+            it[IdentitiesTable.keyVersion] = keyVersion
             it.setKdf(kdf)
             it[IdentitiesTable.privateKeyBundle] = privateKeyBundle.toByteArray()
             it[IdentitiesTable.recoveryKeyBundle] = recoveryKeyBundle.toByteArray()
-            // New keys start the credentials over (`PROTOCOL.md` §5.4): every credentials statement
+            // New keys start the credentials over (`PROTOCOL.md` §5.5): every credentials statement
             // names its key version, so none made for the old keys verifies with the new ones.
             it[credentialsVersion] = 1
             it[updatedAt] = now
-        } == 1
+        }
+    }
 
     /** Sets the KDF columns. */
     private fun UpdateBuilder<*>.setKdf(kdf: KdfParams) {
@@ -353,6 +282,15 @@ internal object IdentityRepository {
         this[IdentitiesTable.kdfIterations] = kdf.iterations
         this[IdentitiesTable.kdfParallelism] = kdf.parallelism
     }
+
+    /** Reads an account. */
+    private fun ResultRow.toAccount(): Account =
+        Account(
+            userId = UserId(this[IdentitiesTable.userId]),
+            keyVersion = this[IdentitiesTable.keyVersion],
+            credentialsVersion = this[IdentitiesTable.credentialsVersion],
+            deleted = this[IdentitiesTable.deletedAt] != null,
+        )
 
     /** Maps the public-key columns. */
     private fun ResultRow.toPublicKeys(): PublicKeys =

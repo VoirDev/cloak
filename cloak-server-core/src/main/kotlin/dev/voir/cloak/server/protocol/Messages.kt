@@ -3,129 +3,17 @@ package dev.voir.cloak.server.protocol
 import dev.voir.cloak.server.identity.domain.KdfParams
 import dev.voir.cloak.server.identity.domain.PublicKeys
 import dev.voir.cloak.server.identity.domain.UserId
-import dev.voir.cloak.server.section.domain.NodeId
-import dev.voir.cloak.server.section.domain.NodeOrigin
-import dev.voir.cloak.server.section.domain.NodeType
-import dev.voir.cloak.server.section.domain.SectionName
-import dev.voir.cloak.server.vault.domain.LogEntryKind
-import dev.voir.cloak.server.vault.domain.Role
+import dev.voir.cloak.server.protocol.log.LogFields
+import dev.voir.cloak.server.node.domain.NodeAddress
+import dev.voir.cloak.server.section.domain.SeenSection
 import dev.voir.cloak.server.vault.domain.VaultId
 import kotlinx.io.bytestring.ByteString
 
-/**
- * The fields of a vault log entry's signed message (`PROTOCOL.md` §7.1), as the server rebuilds
- * them from the request and its stored state. Absent values are `null`.
- *
- * @property vaultId Vault whose log the entry extends.
- * @property seq Position in the log, from 1.
- * @property previousHash `entryHash` of the previous entry; `null` for `seq` 1.
- * @property kind Kind of entry.
- * @property subjectUserId User the entry is about.
- * @property role Role the entry sets.
- * @property keyVersion Vault key version once the entry applies.
- * @property subjectKeys `keysDigest` of the subject's keys.
- * @property subjectKeyVersion The subject's identity key version.
- * @property keyCommitment Commitment of the key version the entry creates.
- * @property checkpoint Merkle root over the vault's latest writes.
- * @property requestEnd Whether the entry ends its request.
- * @property authorUserId Author, who signs.
- * @property authorKeyVersion The author's identity key version that signs.
- * @property nodeId Node a node entry names (`PROTOCOL.md` §7.7); `null` when absent.
- * @property homeVaultId Home vault of the node `node_shared` shares; `null` when absent.
- * @property nodeKey Key of the node a node entry names; empty when absent.
- * @property sections Names a node entry covers; empty when absent.
- */
-internal data class LogFields(
-    /** Vault whose log the entry extends. */
-    val vaultId: VaultId,
-    /** Position in the log. */
-    val seq: Long,
-    /** Hash of the previous entry. */
-    val previousHash: ByteString?,
-    /** Kind of entry. */
-    val kind: LogEntryKind,
-    /** User subject. */
-    val subjectUserId: UserId?,
-    /** Role set. */
-    val role: Role?,
-    /** Vault key version once the entry applies. */
-    val keyVersion: Int,
-    /** Digest of the subject's keys. */
-    val subjectKeys: ByteString?,
-    /** The subject's key version. */
-    val subjectKeyVersion: Int?,
-    /** Commitment of a new key version. */
-    val keyCommitment: ByteString?,
-    /** Merkle root over the latest writes. */
-    val checkpoint: ByteString?,
-    /** Whether the entry ends its request. */
-    val requestEnd: Boolean,
-    /** Author. */
-    val authorUserId: UserId,
-    /** The author's key version. */
-    val authorKeyVersion: Int,
-    /** Node a node entry names. */
-    val nodeId: NodeId? = null,
-    /** Home vault of a shared node. */
-    val homeVaultId: VaultId? = null,
-    /** Key of the node; empty when absent. */
-    val nodeKey: String = "",
-    /** Names a node entry covers; empty when absent. */
-    val sections: String = "",
-)
-
-/**
- * The fields of a section write's signed message (`PROTOCOL.md` §8.2).
- *
- * @property vaultId Vault the section lives in.
- * @property nodeId Node of the section.
- * @property nodeType App-defined node type.
- * @property origin The node's owner, home vault and key, which derive its id (`PROTOCOL.md` §8.1).
- * @property sectionName Section name.
- * @property vaultKeyVersion Vault key version that encrypts the content.
- * @property dataVersion Version this write creates.
- * @property deleted Whether the write deletes the section.
- * @property logSeq Log head the writer verified.
- * @property logHeadHash `entryHash` of that head.
- * @property previousWriteHash `writeHash` of the previous write; `null` for the first.
- * @property writerUserId Writer.
- * @property writerKeyVersion The writer's identity key version that signs.
- * @property ciphertextHash SHA-256 of the section ciphertext, which the message signs in its place;
- *   `null` for a deletion. A write's header carries it, so the message is rebuilt without the ciphertext.
- */
-internal data class SectionWriteFields(
-    /** Vault the section lives in. */
-    val vaultId: VaultId,
-    /** Node of the section. */
-    val nodeId: NodeId,
-    /** App-defined node type. */
-    val nodeType: NodeType,
-    /** The node's owner, home and key (§8.1). */
-    val origin: NodeOrigin,
-    /** Section name. */
-    val sectionName: SectionName,
-    /** Vault key version of the content. */
-    val vaultKeyVersion: Int,
-    /** Version this write creates. */
-    val dataVersion: Long,
-    /** Whether the write deletes the section. */
-    val deleted: Boolean,
-    /** Log head the writer verified. */
-    val logSeq: Long,
-    /** Hash of that head. */
-    val logHeadHash: ByteString,
-    /** Hash of the previous write. */
-    val previousWriteHash: ByteString?,
-    /** Writer. */
-    val writerUserId: UserId,
-    /** The writer's key version. */
-    val writerKeyVersion: Int,
-    /** SHA-256 of the ciphertext. */
-    val ciphertextHash: ByteString?,
-)
-
 /** Canonical messages that clients sign and the server verifies (`PROTOCOL.md` §5, §7, §8, §9). */
 internal object Messages {
+    /** Size of every digest, commitment and checkpoint. */
+    const val DIGEST_BYTES: Int = 32
+
     /**
      * Builds a key version's fingerprint message (§5.1).
      *
@@ -168,7 +56,7 @@ internal object Messages {
             .build()
 
     /**
-     * Builds the statement a new private key bundle is signed with (§5.4).
+     * Builds the statement a new private key bundle is signed with (§5.5).
      *
      * @param userId The user.
      * @param keyVersion The current identity key version, whose signing key signs.
@@ -188,6 +76,24 @@ internal object Messages {
             .u32(kdf.memoryKib)
             .u32(kdf.iterations)
             .u8(kdf.parallelism)
+            .build()
+
+    /**
+     * Builds the statement a key replacement is signed with (§5.6).
+     *
+     * @param userId The user.
+     * @param keyVersion The new key version, whose signing key signs.
+     * @param keysDigest `keysDigest` of the new version.
+     * @param notAfter Unix seconds after which the statement is refused.
+     * @return Canonical message.
+     */
+    fun keyReplacement(userId: UserId, keyVersion: Int, keysDigest: ByteString, notAfter: Long): ByteString =
+        Canonical()
+            .label("cloak/v1/key-replacement")
+            .uuid(userId.value)
+            .u32(keyVersion)
+            .digest32(keysDigest)
+            .u64(notAfter)
             .build()
 
     /**
@@ -214,30 +120,18 @@ internal object Messages {
      * @param userId The accepting user.
      * @param keyVersion Their current identity key version, whose signing key signs.
      * @param vaultId The vault they accept.
+     * @param logSeq The head of the vault's log they verified.
+     * @param logHeadHash `entryHash` of that head.
      * @return Canonical message.
      */
-    fun vaultAcceptance(userId: UserId, keyVersion: Int, vaultId: VaultId): ByteString =
+    fun vaultAcceptance(userId: UserId, keyVersion: Int, vaultId: VaultId, logSeq: Long, logHeadHash: ByteString): ByteString =
         Canonical()
             .label("cloak/v1/vault-acceptance")
             .uuid(userId.value)
             .u32(keyVersion)
             .uuid(vaultId.value)
-            .build()
-
-    /**
-     * Builds the statement a user signs to accept every vault one person adds them to (§9, §12.4).
-     *
-     * @param userId The accepting user.
-     * @param keyVersion Their current identity key version, whose signing key signs.
-     * @param inviterUserId The person whose vaults they accept.
-     * @return Canonical message.
-     */
-    fun inviterAcceptance(userId: UserId, keyVersion: Int, inviterUserId: UserId): ByteString =
-        Canonical()
-            .label("cloak/v1/inviter-acceptance")
-            .uuid(userId.value)
-            .u32(keyVersion)
-            .uuid(inviterUserId.value)
+            .u64(logSeq)
+            .digest32(logHeadHash)
             .build()
 
     /**
@@ -253,6 +147,7 @@ internal object Messages {
             .u64(fields.seq)
             .digest32(fields.previousHash)
             .u8(fields.kind.protocolCode)
+            .u8(fields.vaultKind?.protocolCode ?: 0)
             .uuid(fields.subjectUserId?.value)
             .u8(fields.role?.protocolCode ?: 0)
             .u32(fields.keyVersion)
@@ -260,13 +155,8 @@ internal object Messages {
             .u32(fields.subjectKeyVersion ?: 0)
             .digest32(fields.keyCommitment)
             .digest32(fields.checkpoint)
-            .flag(fields.requestEnd)
             .uuid(fields.authorUserId.value)
             .u32(fields.authorKeyVersion)
-            .uuid(fields.nodeId?.value)
-            .uuid(fields.homeVaultId?.value)
-            .str(fields.nodeKey)
-            .str(fields.sections)
             .build()
 
     /**
@@ -280,10 +170,6 @@ internal object Messages {
             .label("cloak/v1/section-write")
             .uuid(fields.vaultId.value)
             .uuid(fields.nodeId.value)
-            .str(fields.nodeType.value)
-            .uuid(fields.origin.homeVaultId.value)
-            .uuid(fields.origin.ownerUserId.value)
-            .str(fields.origin.nodeKey.value)
             .str(fields.sectionName.value)
             .u32(fields.vaultKeyVersion)
             .u64(fields.dataVersion)
@@ -294,5 +180,37 @@ internal object Messages {
             .uuid(fields.writerUserId.value)
             .u32(fields.writerKeyVersion)
             .digest32(fields.ciphertextHash)
+            .build()
+
+    /**
+     * Digests the live sections a node's deletion ends (§8.5).
+     *
+     * @param sections The sections, ascending by the bytes of their names.
+     * @return `sectionsDigest`.
+     */
+    fun sectionsDigest(sections: List<SeenSection>): ByteString =
+        sha256(
+            sections.fold(Canonical()) { message, section ->
+                message.str(section.sectionName.value).u64(section.dataVersion).digest32(section.writeHash)
+            }.build(),
+        )
+
+    /**
+     * Builds the statement that ends a node (§8.5).
+     *
+     * @param node The node.
+     * @param fields The signed fields.
+     * @return Canonical message.
+     */
+    fun nodeDeletion(node: NodeAddress, fields: NodeDeletionFields): ByteString =
+        Canonical()
+            .label("cloak/v1/node-deletion")
+            .uuid(node.vaultId.value)
+            .uuid(node.nodeId.value)
+            .u64(fields.logSeq)
+            .digest32(fields.logHeadHash)
+            .digest32(fields.sectionsDigest)
+            .uuid(fields.writerUserId.value)
+            .u32(fields.writerKeyVersion)
             .build()
 }

@@ -8,13 +8,16 @@ import org.jetbrains.exposed.v1.core.greaterEq
 import org.jetbrains.exposed.v1.datetime.timestamp
 
 /**
- * Relational schema of `cloak.vaults`: units of access, with their current key version, log head,
- * last section change number, section counts and write pause. Every request that changes a vault
- * locks its row, right after its caller's identity row and before anything else.
+ * Relational schema of `cloak.vaults`: units of access, with their kind, current key version,
+ * log head, last change number and counts. Every request that changes a vault locks its row, right
+ * after its caller's identity row and before anything else.
  */
 internal object VaultsTable : Table("cloak.vaults") {
     /** Client-generated vault id. */
     val id = uuid("id")
+
+    /** Personal or shared. */
+    val kind = varchar("kind", 16)
 
     /** Current vault key version. */
     val keyVersion = integer("key_version").check("ck_vaults__key_version") { it greaterEq 1 }
@@ -25,25 +28,16 @@ internal object VaultsTable : Table("cloak.vaults") {
     /** `entryHash` of the last log entry; 32 bytes. */
     val logHeadHash = binary("log_head_hash")
 
-    /** Change number of the vault's last section write; 0 before the first. */
+    /** The vault's last change number; 0 before the first. */
     val changeSeq = long("change_seq").check("ck_vaults__change_seq") { it greaterEq 0L }
 
     /** Number of the vault's live sections, whose latest write is not a deletion; kept within the live limit. */
     val liveSectionCount = integer("live_section_count").check("ck_vaults__live_section_count") { it greaterEq 0 }
 
-    /** Number of the vault's stored sections, deletions included; kept within the stored limit. */
-    val storedSectionCount = integer("stored_section_count")
+    /** Number of stored sections, deletions included, and nodes that ended; kept within the stored limit. */
+    val storedEntryCount = integer("stored_entry_count")
 
-    /** Holder of the vault's write pause, while one is set. */
-    val pauseUserId = uuid("pause_user_id").nullable()
-
-    /** Whether the holder paused as an admin, whose pause no one else replaces. */
-    val pauseByAdmin = bool("pause_by_admin").nullable()
-
-    /** Instant the write pause ends. */
-    val pauseUntil = timestamp("pause_until").nullable()
-
-    /** When an owner's signed `vault_deleted` ended the vault (`PROTOCOL.md` §12.3); `null` while it lives. */
+    /** When the owner's signed `vault_deleted` ended the vault (`PROTOCOL.md` §12.3) or it was erased (§5.7); `null` while it lives. */
     val deletedAt = timestamp("deleted_at").nullable()
 
     /** User who created the vault. */
@@ -63,13 +57,8 @@ internal object VaultsTable : Table("cloak.vaults") {
     override val primaryKey: PrimaryKey = PrimaryKey(id, name = "pk_vaults")
 
     init {
+        check("ck_vaults__kind") { SqlCondition("kind in ('personal', 'shared')") }
         check("ck_vaults__log_head_hash_length") { SqlCondition("octet_length(log_head_hash) = 32") }
-        check("ck_vaults__stored_section_count") { SqlCondition("stored_section_count >= live_section_count") }
-        check("ck_vaults__pause_complete") {
-            SqlCondition(
-                "(pause_user_id is null and pause_by_admin is null and pause_until is null) or " +
-                    "(pause_user_id is not null and pause_by_admin is not null and pause_until is not null)",
-            )
-        }
+        check("ck_vaults__stored_entry_count") { SqlCondition("stored_entry_count >= live_section_count") }
     }
 }

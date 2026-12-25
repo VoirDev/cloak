@@ -15,14 +15,13 @@ info:
     - A **vault** is the unit of access: members with roles, a versioned key sealed to each
       member, and a signed, hash-chained **log** of every change to members, roles and keys.
       Vaults are independent: there is no nesting and no access without an account.
-    - A **node** has an id and a type and is made of named **sections**. Each section lives in one
-      vault, encrypted with a key derived from that vault's key; the sections of one node may live
-      in different vaults.
+    - A **node** is one record. It lives in one vault, where its random id is unique, and is made of
+      named **sections**, encrypted with keys derived from that vault's key.
     - Every change to a section is a signed **write** that names the vault log head its writer saw
-      and the section's previous write.
-    - **Rotating** a vault's key, which removing members does, carries a **checkpoint**: a Merkle
-      root over the latest write of every section, which fixes which writes of people who lost the
-      right to write stay valid. Content is not re-encrypted.
+      and the section's previous write. A node is deleted by one signature.
+    - **Rotating** a vault's key, which follows whenever somebody lost access, carries a
+      **checkpoint**: a Merkle root over the latest write of every section. A write from before it that
+      it does not hold is never accepted later. Content is not re-encrypted.
 
     ## Conventions
 
@@ -35,29 +34,52 @@ info:
     - **Signatures.** Clients sign a canonical binary encoding defined in `PROTOCOL.md`, not the
       JSON body. The server rebuilds it from the request and the stored state and verifies it
       against the signer's public key of the named version before storing anything.
-    - **Identifiers.** Clients generate vault and node ids (UUID); they are unique across the
-      server.
+    - **Identifiers.** Clients generate vault ids and node ids at random (UUID). A vault id is unique
+      across the server, a node id within its vault, also after the node has ended (`PROTOCOL.md` §8.1).
     - **Instants.** RFC 3339 with an offset, microsecond precision.
     - **Errors.** Every error is an RFC 9457 problem (`application/problem+json`) with a stable
-      `code`.
+      `code`, also for a path this contract does not have (`404 not_found`) and a method a path does
+      not have (`405 method_not_allowed`), which are answered without a session too. "Rule `x`" means a
+      `validation_failed` whose `errors` hold an item with the `code` `x`.
     - **Pagination.** Lists use keyset pagination: pass `nextCursor` back as `cursor` until a page
-      has none. The vault log pages by `afterSeq`, a vault's sections by `afterChange`.
+      has none. The vault log pages by `afterSeq`, a vault's key versions by `afterVersion`, its
+      sections by `afterChange`.
     - **Response budget.** A response that carries section ciphertext holds whole sections, at
       least one, up to `maxPageSize` sections and `maxPageBytes` bytes of ciphertext; its page ends
       where the next section would not fit.
     - **Absent values.** Optional fields without a value are omitted, never sent as `null`.
     - **Hidden existence.** A vault or section the caller cannot see answers `404 not_found`, never
-      `403`, so ids do not leak.
-    - **Atomicity.** Each request runs in one transaction: it applies completely or not at all.
+      `403`, so ids do not leak. A former member still reads the vault's log up to the entry that ended
+      their membership, and nothing else of it.
+    - **One request, one vault.** A change names one vault and applies completely or not at all. What
+      touches several vaults is one request for each. Only `deleteIdentity` ends several, the caller's
+      own (`PROTOCOL.md` §12.0).
+    - **Time.** A request is answered within 15 seconds, or another time from 1 to 60 seconds the host
+      sets: what takes longer ends as `503 busy`. While
+      one request of a person changes a vault, another of theirs there answers `503 busy` at once.
+    - **Unknown outcome.** Only a problem with the code `busy` or `rate_limited` means that nothing
+      was applied: send the same request again after `Retry-After`. After `500`, any other `5xx`, an
+      answer that is not a problem of this API, such as a proxy's, or no response, the change may
+      have been applied: read the state first (`PROTOCOL.md` §12.0). The same log entry or write
+      never applies twice.
+    - **Callers without an identity.** An operation that acts for the caller's identity or signs
+      answers `404 identity_required`. A list, or a batch read, is simply empty, and a vault or node
+      named in the path is `404 not_found`.
 
     ## Roles
 
     | Action | Viewer | Editor | Admin | Owner |
     | --- | --- | --- | --- | --- |
-    | Read the vault, its log and its sections; leave it | yes | yes | yes | yes |
-    | Write, delete and move sections in the vault | no | yes | yes | yes |
-    | Add members, change roles below owner, remove members, rotate the key | no | no | yes | yes |
-    | Appoint or remove owners, delete the vault | no | no | no | yes |
+    | Read everything in the vault | yes | yes | yes | yes |
+    | Create, write and delete nodes and sections | no | yes | yes | yes |
+    | Invite and remove editors and viewers, change their roles, rotate the key | no | no | yes | yes |
+    | Invite and remove admins, hand the vault over, delete it | no | no | no | yes |
+    | Leave the vault | yes | yes | yes | no |
+
+    A vault has exactly one owner, who hands it over or deletes it instead of leaving. An invited person
+    reads the vault's log and keys, and accepts or declines; everything else waits until they accept.
+    A member who replaced their keys goes on reading, and changes nothing but their access and keys
+    until they renew their acceptance (`PROTOCOL.md` §5.6, §12.4).
   contact:
     name: Voir
   license:
@@ -78,20 +100,81 @@ security:
 tags:
   - name: Meta
     description: Protocol capabilities and limits.
+  - name: Changes
+    description: What changes vaults, their members and their content.
   - name: Identity
-    description: The caller's own keys, credential bundles and key replacement.
+    description: The caller's own keys, credential bundles and account.
   - name: Users
     description: Other users' key versions and key statements.
   - name: Vaults
     description: Units of access, their keys, log and checkpoints.
-  - name: Members
-    description: Who belongs to a vault, roles, envelopes, leaving and rotation.
   - name: Sections
-    description: Encrypted parts of nodes, written and read per vault.
+    description: Encrypted parts of nodes, read per vault.
   - name: Nodes
-    description: All sections of a node the caller can read, across vaults.
+    description: One node with all its sections.
 
 paths:
+  # ------------------------------------------------------------------------------------------
+  # Changes
+  # ------------------------------------------------------------------------------------------
+  /vaults/{vaultId}/changes:
+    post:
+      tags: [Changes]
+      operationId: applyChanges
+      summary: Change one vault, whole or not at all
+      description: |
+        Applies the changes to this vault in the order given and in one transaction: all of them or none
+        (`PROTOCOL.md` §12.0). Each is checked in the state the ones before it leave. The first refusal
+        refuses the whole request; its problem names the change in `change`.
+
+        `409 vault_changed` means that the vault is not as the request says: the log moved on, the key was
+        rotated, a section or node changed, or a rotation's checkpoint or envelopes do not fit. The client
+        reads again, and compares before it signs anything new. Nothing was applied.
+
+        A vault the caller cannot see answers `404 not_found`. A caller whose acceptance is missing or signed
+        with earlier keys answers `403 not_accepted`, but for what `PROTOCOL.md` §12.4 lets them do.
+
+        A log entry of a kind its change does not carry answers `400 validation_failed`, rule `log_mismatch`
+        on its `kind`, and a value that stands for "absent", such as the nil UUID or 32 zero bytes, rule
+        `absent`: omit it.
+      parameters:
+        - $ref: '#/components/parameters/VaultId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplyChangesRequest'
+      responses:
+        '200':
+          description: Everything applied.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangedVault'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '410':
+          $ref: '#/components/responses/Gone'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   # ------------------------------------------------------------------------------------------
   # Meta
   # ------------------------------------------------------------------------------------------
@@ -100,7 +183,7 @@ paths:
       tags: [Meta]
       operationId: getMeta
       summary: Get protocol capabilities and limits
-      description: Lets a client check compatibility before its first write. Needs no authentication.
+      description: Lets a client check compatibility before its first write. Needs no authentication and is never cached.
       security: []
       responses:
         '200':
@@ -148,7 +231,8 @@ paths:
       summary: Register the caller's identity
       description: |
         Stores key version 1 with its self-signed key statement and the two encrypted bundles.
-        Called once per host user. `credentialsVersion` starts at 1.
+        Called once per host user. `credentialsVersion` starts at 1. The host's session alone allows
+        it: nothing older exists to check the first keys against.
       requestBody:
         required: true
         content:
@@ -172,91 +256,8 @@ paths:
           $ref: '#/components/responses/Gone'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /identity/deletion:
-    post:
-      tags: [Identity]
-      operationId: deleteIdentity
-      summary: Delete the caller's identity
-      description: |
-        Erases the caller's bundles, KDF parameters and host user id; key statements stay for the
-        logs that name them (`PROTOCOL.md` §5.7). The body is signed with the caller's current
-        signing key, so the host's session alone cannot delete an account, and expires at
-        `notAfter`, at most 10 minutes ahead, so a captured one cannot be sent again later.
-        Refused with `409 identity_in_vaults` while the caller is an accepted member of a vault that
-        is not deleted and has another member who is not deleted. The caller's vaults that would be
-        left with deleted members only go with the identity. Afterwards every request of the
-        caller answers `410 identity_deleted`.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DeleteIdentityRequest'
-      responses:
-        '204':
-          description: Identity deleted.
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '410':
-          $ref: '#/components/responses/Gone'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /identity/credentials:
-    put:
-      tags: [Identity]
-      operationId: updateCredentials
-      summary: Change the password or recover access
-      description: |
-        Replaces the private key bundle and KDF parameters after a password change or a recovery
-        (`PROTOCOL.md` §5.5). Keys and the recovery key do not change. Refused with
-        `409 credentials_version_conflict` when another device changed them first.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateCredentialsRequest'
-      responses:
-        '200':
-          description: Credentials updated.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Identity'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '410':
-          $ref: '#/components/responses/Gone'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
@@ -265,15 +266,23 @@ paths:
           $ref: '#/components/responses/InternalError'
 
   /identity/keys:
-    put:
+    post:
       tags: [Identity]
       operationId: replaceKeys
-      summary: Replace the caller's identity keys
+      summary: Replace the caller's keys
       description: |
-        Stores key version n + 1 with its key statement, signed by the new signing key and by the
-        recovery signing key of version n, and the new bundles (`PROTOCOL.md` §5.6). The client then
-        records the replacement in each vault with `POST /vaults/{vaultId}/key-replacements`.
-        Refused with `409 identity_version_conflict` unless `expectedKeyVersion` is the current one.
+        Stores key version n + 1: its key statement, signed by the new signing key and by the recovery signing
+        key of version n, and the new bundles; it checks the `keyReplacement` (`PROTOCOL.md` §5.6). It names
+        no vault. From then on everything signed with earlier keys answers `409 identity_version_conflict`,
+        in every vault.
+
+        After it is stored the server asks the host once to end the caller's other sessions. The answer is
+        the same when that fails.
+
+        Refused with `409 identity_version_conflict` unless `expectedKeyVersion` is the current one. A public
+        key `PROTOCOL.md` §2 or §5.1 refuses answers `400 validation_failed`, rule `public_key` on its field;
+        a `notAfter` that has passed rule `expired`, and one more than 10 minutes ahead rule
+        `maximum`; a version above 100 rule `max_key_versions`.
       requestBody:
         required: true
         content:
@@ -299,6 +308,95 @@ paths:
           $ref: '#/components/responses/Gone'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /identity/credentials:
+    put:
+      tags: [Identity]
+      operationId: updateCredentials
+      summary: Change the password or recover access
+      description: |
+        Replaces the private key bundle and KDF parameters after a password change or a recovery
+        (`PROTOCOL.md` §5.5). Keys and the recovery key do not change. Refused with
+        `409 credentials_version_conflict` when another device changed them first, and
+        `409 identity_version_conflict` when one replaced the keys.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCredentialsRequest'
+      responses:
+        '200':
+          description: Credentials updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Identity'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '410':
+          $ref: '#/components/responses/Gone'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /identity/deletion:
+    post:
+      tags: [Identity]
+      operationId: deleteIdentity
+      summary: Delete the caller's account
+      description: |
+        Erases the caller's bundles, KDF parameters and host user id; key statements stay for the logs that
+        name them (`PROTOCOL.md` §5.7). The statement is signed with the current signing key and the current
+        recovery signing key, so neither the host's session nor a thief of the device keys can delete an
+        account. Refused with `409 identity_in_vaults` while the caller owns a vault with another member who
+        is not deleted, or is a member of someone else's vault they accepted. The vaults they still own go
+        with the identity. Afterwards every request of the caller answers `410 identity_deleted`. A `notAfter`
+        is refused as for `replaceKeys`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeleteIdentityRequest'
+      responses:
+        '204':
+          description: The identity is deleted.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '410':
+          $ref: '#/components/responses/Gone'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
@@ -309,41 +407,14 @@ paths:
   # ------------------------------------------------------------------------------------------
   # Users
   # ------------------------------------------------------------------------------------------
-  /users/{userId}/keys:
-    get:
-      tags: [Users]
-      operationId: getUserKeys
-      summary: Get a user's key versions
-      description: |
-        Every key version of a user with its key statement, oldest first, so a client can follow
-        the chain from the version it has pinned (`PROTOCOL.md` §5.2, §9).
-      parameters:
-        - $ref: '#/components/parameters/UserId'
-      responses:
-        '200':
-          description: The user's key versions.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UserKeys'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '410':
-          $ref: '#/components/responses/Gone'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
   /users/keys/batch-get:
     post:
       tags: [Users]
       operationId: batchGetUserKeys
       summary: Get several users' key versions
+      description: |
+        Every key version of each user with its key statement, oldest first, so a client can follow the chain
+        from the version it has pinned (`PROTOCOL.md` §5.2, §9).
       requestBody:
         required: true
         content:
@@ -365,6 +436,8 @@ paths:
           $ref: '#/components/responses/Gone'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
@@ -381,12 +454,14 @@ paths:
       operationId: listVaults
       summary: List the caller's vaults
       description: |
-        Vaults the caller is a member of and accepted, newest first; with `pending=true`, those
-        they were added to and have not accepted. Deleted vaults are not listed.
+        Vaults the caller is a member of and accepted, newest first, also those whose acceptance waits
+        to be renewed after a key replacement; with `pending=true`, the invitations they have not
+        answered. Deleted vaults are not listed, nor invitations that ended because the
+        caller replaced their keys (`PROTOCOL.md` §12.4).
       parameters:
         - name: pending
           in: query
-          description: List vaults awaiting the caller's acceptance instead.
+          description: List open invitations instead.
           schema:
             type: boolean
             default: false
@@ -411,47 +486,6 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
         '500':
           $ref: '#/components/responses/InternalError'
-    post:
-      tags: [Vaults]
-      operationId: createVault
-      summary: Create a vault
-      description: |
-        Creates a vault with the caller as owner, its key version 1 sealed to the caller, and its
-        signed `vault_created` entry.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateVaultRequest'
-      responses:
-        '201':
-          description: Vault created.
-          headers:
-            Location:
-              $ref: '#/components/headers/Location'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Vault'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '410':
-          $ref: '#/components/responses/Gone'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
 
   /vaults/batch-get:
     post:
@@ -459,10 +493,12 @@ paths:
       operationId: batchGetVaults
       summary: Get several vaults with their next log entries
       description: |
-        For each vault asked, its view as the caller sees it and one page of its log after
+        For each vault asked, its view as the caller sees it and up to 50 entries of its log after
         `afterSeq`, or `found: false` when the caller cannot see it. Every vault asked is answered,
         in the order asked; a client treats a vault missing from the answer as a failed read, never
-        as one it left (`PROTOCOL.md` §12.4). Read the rest of a longer log with `listVaultLog`.
+        as one it left (`PROTOCOL.md` §12.4). A vault asked for twice answers `400 validation_failed`. The entries of one answer are at most `maxPageBytes` of
+        JSON together, so later vaults may come with fewer entries, or none: read on with
+        `listVaultLog` while the last entry held is before `headSeq`.
       requestBody:
         required: true
         content:
@@ -480,390 +516,12 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
         '410':
           $ref: '#/components/responses/Gone'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /rotations/batch-apply:
-    post:
-      tags: [Members]
-      operationId: batchRotateVaults
-      summary: Rotate several vaults together
-      description: |
-        Applies up to 100 rotation requests (`PROTOCOL.md` §7.4), one per vault, in one transaction:
-        all of them or none. Used to remove people from a group of vaults so that nobody is left
-        half removed (§12.4). Each item is checked exactly as `rotateVault` checks it; the first
-        refusal refuses the whole request, and its problem names the vault in `vaultId`.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/BatchRotateVaultsRequest'
-      responses:
-        '200':
-          description: Every vault rotated, in the order asked.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/BatchRotateVaultsResponse'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '410':
-          $ref: '#/components/responses/Gone'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /write-pauses:
-    post:
-      tags: [Members]
-      operationId: pauseWrites
-      summary: Pause section writes to vaults for a checkpoint
-      description: |
-        Pauses section writes to every vault named, all or none, for `Meta.limits.writePauseSeconds`
-        (`PROTOCOL.md` §7.5), so a request carrying a checkpoint cannot be outrun by writes. Needs
-        an editor or stronger in each vault. An admin's pause replaces anyone else's; a member who
-        is not an admin may pause a vault at most once per `Meta.limits.writePauseIntervalSeconds`,
-        renewals included (`429 rate_limited`), and only where nobody else's pause holds it
-        (`409 pause_held`, with `Retry-After` until that pause ends). Asking again renews the
-        caller's own pause. While a pause holds, every section write to the vault answers
-        `503 busy` with a `Retry-After` of at most 2 seconds. A pause ends when a request of the
-        caller carrying a checkpoint for the vault is applied, when it is released, or when it runs
-        out. It is the server's help only: clients never depend on it for what they accept.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/WritePauseRequest'
-      responses:
-        '200':
-          description: Writes paused in every vault named.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/WritePause'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '410':
-          $ref: '#/components/responses/Gone'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /write-pauses/release:
-    post:
-      tags: [Members]
-      operationId: releaseWritePauses
-      summary: End the caller's write pauses
-      description: Ends the caller's own pauses of the vaults named; vaults without one are ignored.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/WritePauseRequest'
-      responses:
-        '204':
-          description: Released.
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '410':
-          $ref: '#/components/responses/Gone'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /vaults/{vaultId}:
-    get:
-      tags: [Vaults]
-      operationId: getVault
-      summary: Get a vault
-      parameters:
-        - $ref: '#/components/parameters/VaultId'
-      responses:
-        '200':
-          description: The vault as the caller sees it.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Vault'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '410':
-          $ref: '#/components/responses/Gone'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /vaults/{vaultId}/node-entries:
-    post:
-      tags: [Vaults]
-      operationId: appendNodeEntry
-      summary: Create, share or take back a node
-      description: |
-        Appends one signed `node_created`, `node_shared` or `node_unshared` entry (`PROTOCOL.md`
-        §7.7). Only the node's owner creates and shares it: its id derives from them. A node's
-        sections are valid only where these entries put it. A vault holds at most 100 000 created
-        nodes; a `node_created` past that is refused with `validation_failed`, rule `max_nodes`.
-      parameters:
-        - $ref: '#/components/parameters/VaultId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/LogEntryRequest'
-      responses:
-        '200':
-          description: Entry appended.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Vault'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '410':
-          $ref: '#/components/responses/Gone'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /vaults/{vaultId}/node-entries/batch-append:
-    post:
-      tags: [Vaults]
-      operationId: batchAppendNodeEntries
-      summary: Create several nodes at once
-      description: |
-        Appends up to `maxBatchSize` signed `node_created` entries (`PROTOCOL.md` §7.7), applied
-        together or not at all. Each entry is a request of its own (`requestEnd` true), chained to
-        the one before it, and is checked in the vault's state right after the previous one, as if
-        it had been sent alone to `appendNodeEntry`. A vault holds at most 100 000 created nodes;
-        an entry past that is refused with `validation_failed`, rule `max_nodes`.
-      parameters:
-        - $ref: '#/components/parameters/VaultId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/BatchAppendNodeEntriesRequest'
-      responses:
-        '200':
-          description: Entries appended.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Vault'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '410':
-          $ref: '#/components/responses/Gone'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /vaults/{vaultId}/deletion:
-    post:
-      tags: [Vaults]
-      operationId: deleteVault
-      summary: Delete a vault
-      description: |
-        Appends an owner's signed `vault_deleted` (`PROTOCOL.md` §12.3) and removes the vault's
-        keys, envelopes, sections and checkpoint leaves. The log and member list stay, so members
-        verify who deleted it; nothing can be appended after it.
-      parameters:
-        - $ref: '#/components/parameters/VaultId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/LogEntryRequest'
-      responses:
-        '204':
-          description: Vault deleted.
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '410':
-          $ref: '#/components/responses/Gone'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /vaults/{vaultId}/acceptance:
-    put:
-      tags: [Members]
-      operationId: acceptVault
-      summary: Accept a vault one was added to
-      description: |
-        Marks the caller's membership accepted (`PROTOCOL.md` §12.4) with the `vaultAcceptance`
-        they signed with their current keys (§9), which the vault's view then carries. Until then
-        the vault is listed only with `pending=true` and the host does not count the caller for
-        access checks. Accepting again with a newer key version replaces the signature. The log
-        alone decides what a member may read and write.
-      parameters:
-        - $ref: '#/components/parameters/VaultId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Acceptance'
-      responses:
-        '204':
-          description: Accepted.
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '410':
-          $ref: '#/components/responses/Gone'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /invitations/acceptance:
-    post:
-      tags: [Members]
-      operationId: acceptInviter
-      summary: Accept everything from one person
-      description: |
-        Accepts every vault the named user added the caller to, and every one they add later, with
-        the `inviterAcceptance` the caller signed with their current keys (`PROTOCOL.md` §9). The
-        views of those vaults carry it. Accepting again with a newer key version replaces the
-        signature. Answers `404 not_found` unless the person is registered and not deleted.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/AcceptInviterRequest'
-      responses:
-        '204':
-          description: Accepted.
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '410':
-          $ref: '#/components/responses/Gone'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
@@ -876,7 +534,10 @@ paths:
       tags: [Vaults]
       operationId: listVaultLog
       summary: Read a vault's log
-      description: Entries oldest first, from `seq` 1 or after `afterSeq`. Every member reads and verifies it.
+      description: |
+        Entries oldest first, from `seq` 1 or after `afterSeq`. Every member reads and verifies it. A
+        former member reads it up to the entry that ended their membership, where `headSeq` then
+        stands, so they verify who removed them.
       parameters:
         - $ref: '#/components/parameters/VaultId'
         - name: afterSeq
@@ -913,8 +574,12 @@ paths:
       operationId: listVaultKeys
       summary: List a vault's key versions
       description: |
-        Each version after the first carries the previous key wrapped by itself, so a member
-        holding the current key can read content written under any earlier one. Oldest first.
+        Each version carries the earlier key its author could open, wrapped by itself, so a member
+        holding the current key can read content written under the earlier ones it leads to
+        (`PROTOCOL.md` §6.2), and with it every envelope of that version sealed to the caller, to any of
+        their key versions: after a key replacement the earlier private keys still open the older ones
+        (§5.4). Oldest first. The server cannot check what a wrap or an envelope holds; the client checks
+        every key against its signed commitment.
       parameters:
         - $ref: '#/components/parameters/VaultId'
         - name: afterVersion
@@ -954,7 +619,8 @@ paths:
         The leaves of the checkpoint carried by log entry `seq`, in checkpoint order, one page at a
         time. A client that reads all `size` leaves recomputes the root and compares it
         with the signed checkpoint, and then knows what the checkpoint holds for every section
-        without proofs (`PROTOCOL.md` §7.5).
+        (`PROTOCOL.md` §7.5). An entry without a checkpoint answers
+        `404 not_found`.
       parameters:
         - $ref: '#/components/parameters/VaultId'
         - name: seq
@@ -976,315 +642,12 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '410':
-          $ref: '#/components/responses/Gone'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /vaults/{vaultId}/checkpoint-proofs/batch-get:
-    post:
-      tags: [Vaults]
-      operationId: batchGetCheckpointProofs
-      summary: Prove what checkpoints hold for some sections
-      description: |
-        For each item, what the checkpoint carried by log entry `checkpointSeq` holds for the
-        section: its leaf with the RFC 6962 audit path, or the two neighbouring leaves with theirs to
-        show it is absent (`PROTOCOL.md` §7.5). Items may name different checkpoints of the vault,
-        whose sizes may add up to at most `maxSectionsPerVault` leaves; a batch naming more answers
-        `400 validation_failed`, rule `max_checkpoint_leaves` on `/items`.
-      parameters:
-        - $ref: '#/components/parameters/VaultId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/BatchGetCheckpointProofsRequest'
-      responses:
-        '200':
-          description: One proof per item, in request order.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/BatchGetCheckpointProofsResponse'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '410':
-          $ref: '#/components/responses/Gone'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  # ------------------------------------------------------------------------------------------
-  # Members
-  # ------------------------------------------------------------------------------------------
-  /vaults/{vaultId}/members:
-    post:
-      tags: [Members]
-      operationId: addMember
-      summary: Add a member
-      description: |
-        Adds a user with a role, the current vault key sealed to their newest key version, and the
-        signed `member_added` entry. Needs an admin, or an owner to add an owner.
-      parameters:
-        - $ref: '#/components/parameters/VaultId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/AddMemberRequest'
-      responses:
-        '201':
-          description: Member added.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Vault'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
         '410':
           $ref: '#/components/responses/Gone'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /vaults/{vaultId}/members/{userId}:
-    patch:
-      tags: [Members]
-      operationId: setMemberRole
-      summary: Change a member's role
-      description: |
-        Signed `member_role_set`. Taking away the right to write carries a checkpoint. A member may
-        lower their own role; otherwise it needs an admin, or an owner when an owner is involved.
-      parameters:
-        - $ref: '#/components/parameters/VaultId'
-        - $ref: '#/components/parameters/UserId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SetMemberRoleRequest'
-      responses:
-        '200':
-          description: Role changed.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Vault'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '410':
-          $ref: '#/components/responses/Gone'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /vaults/{vaultId}/members/{userId}/envelope:
-    put:
-      tags: [Members]
-      operationId: deliverEnvelope
-      summary: Deliver a member's envelope
-      description: |
-        Stores a new envelope of the current vault key for a member, sealed to their committed key
-        version (`PROTOCOL.md` §6.3). Unsigned: the member checks the key against its commitment.
-        A member may deliver their own; an admin anyone's.
-      parameters:
-        - $ref: '#/components/parameters/VaultId'
-        - $ref: '#/components/parameters/UserId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DeliverEnvelopeRequest'
-      responses:
-        '204':
-          description: Envelope stored.
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '410':
-          $ref: '#/components/responses/Gone'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /vaults/{vaultId}/departures:
-    post:
-      tags: [Members]
-      operationId: leaveVault
-      summary: Leave a vault
-      description: |
-        The caller removes themselves with a signed `member_removed`, with a checkpoint when they
-        could write. The key is not rotated; admins see that a rotation is due.
-      parameters:
-        - $ref: '#/components/parameters/VaultId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/LeaveVaultRequest'
-      responses:
-        '204':
-          description: The caller left.
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '410':
-          $ref: '#/components/responses/Gone'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /vaults/{vaultId}/rotations:
-    post:
-      tags: [Members]
-      operationId: rotateVault
-      summary: Rotate the vault key, removing members
-      description: |
-        A rotation request (`PROTOCOL.md` §7.4): zero or more `member_removed`, then `key_rotated`
-        with its commitment and checkpoint; the previous key wrapped by the new one; and an
-        envelope for every remaining member whose key version is not superseded. Refused with
-        `409 recipients_mismatch` when the envelopes do not match, and `409 checkpoint_conflict`
-        when the checkpoint does not match the stored latest writes.
-      parameters:
-        - $ref: '#/components/parameters/VaultId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RotateVaultRequest'
-      responses:
-        '200':
-          description: Key rotated.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Vault'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '410':
-          $ref: '#/components/responses/Gone'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /vaults/{vaultId}/key-replacements:
-    post:
-      tags: [Members]
-      operationId: recordKeyReplacement
-      summary: Record the caller's key replacement in a vault
-      description: |
-        Signed `member_keys_replaced` with the caller's new keys, a checkpoint when the caller could
-        write, and the caller's envelope of the current vault key sealed to the new keys, or none
-        for an admin to deliver (`PROTOCOL.md` §5.6). The old keys lose every right in the vault.
-      parameters:
-        - $ref: '#/components/parameters/VaultId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RecordKeyReplacementRequest'
-      responses:
-        '200':
-          description: Replacement recorded.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Vault'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '410':
-          $ref: '#/components/responses/Gone'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
@@ -1301,20 +664,23 @@ paths:
       operationId: listVaultSections
       summary: List a vault's sections in change order
       description: |
-        The latest write of each section of the vault, deletions included, ordered by the change
-        number of that write, and the sections the host removed (`removed`). A page covers every
-        change after `afterChange` up to `throughChangeSeq`; pass that back as `afterChange` to
-        receive only what changed since, until it equals `lastChangeSeq`. A client keeps a replica
-        up to date this way. A page holds at most `limit` sections and `maxPageBytes` bytes of
-        ciphertext, always at least one section; a page cut short by either ends at its last
-        write's change number.
+        The latest write of each section of the vault, deletions included, ordered by the change number of
+        that write, and the nodes that ended there (`ended`). A page covers every change after `afterChange`
+        up to `throughChangeSeq`; pass that back as `afterChange` to receive only what changed since, until it
+        equals `lastChangeSeq`. A client keeps a replica up to date this way. A page holds at most `limit`
+        sections and `maxPageBytes` bytes of ciphertext, at most `limit` ends, and always at least one of
+        either while there is any; a page cut short by any of them ends at the change number of the last write
+        or end it holds. An invitation not accepted answers `403 not_accepted`, here and in every read of
+        content.
       parameters:
         - $ref: '#/components/parameters/VaultId'
         - name: afterChange
           in: query
-          description: Only sections whose latest write came after this change number. Omitted means all.
+          description: Only what changed after this change number. Omitted means all. An empty vault's is 0.
           schema:
-            $ref: '#/components/schemas/ChangeSeq'
+            type: integer
+            format: int64
+            minimum: 0
         - $ref: '#/components/parameters/Limit'
       responses:
         '200':
@@ -1327,6 +693,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '410':
@@ -1346,14 +714,16 @@ paths:
       description: |
         Like `listVaultSections`, without the ciphertext: each latest write's signed fields with
         `ciphertextHash` in its place. A header is enough to check a write's signature and standing
-        (`PROTOCOL.md` §8.4), which is what a checkpoint's author needs; pages are larger.
+        (`PROTOCOL.md` §8.4), and is what a checkpoint's author needs; pages are larger.
       parameters:
         - $ref: '#/components/parameters/VaultId'
         - name: afterChange
           in: query
-          description: Only sections whose latest write came after this change number. Omitted means all.
+          description: Only what changed after this change number. Omitted means all. An empty vault's is 0.
           schema:
-            $ref: '#/components/schemas/ChangeSeq'
+            type: integer
+            format: int64
+            minimum: 0
         - $ref: '#/components/parameters/IndexLimit'
       responses:
         '200':
@@ -1366,84 +736,10 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '410':
-          $ref: '#/components/responses/Gone'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /vaults/{vaultId}/sections/{nodeId}/{sectionName}:
-    get:
-      tags: [Sections]
-      operationId: getSection
-      summary: Read a section
-      description: The section's latest write.
-      parameters:
-        - $ref: '#/components/parameters/VaultId'
-        - $ref: '#/components/parameters/NodeId'
-        - $ref: '#/components/parameters/SectionName'
-      responses:
-        '200':
-          description: The latest write.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SectionWrite'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '410':
-          $ref: '#/components/responses/Gone'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
-    put:
-      tags: [Sections]
-      operationId: writeSection
-      summary: Write a section
-      description: |
-        Creates, changes or deletes a section with one signed write (`PROTOCOL.md` §8.3). The write
-        cites the current log head, uses the current key version, and chains to the stored latest
-        write. Refused with `409 version_conflict` when someone wrote first, `409 stale_head` when
-        the log moved on, and `409 vault_key_version_mismatch` when the key rotated.
-      parameters:
-        - $ref: '#/components/parameters/VaultId'
-        - $ref: '#/components/parameters/NodeId'
-        - $ref: '#/components/parameters/SectionName'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SectionWriteInput'
-      responses:
-        '200':
-          description: The stored write, without its ciphertext.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SectionHeader'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
         '410':
           $ref: '#/components/responses/Gone'
         '429':
@@ -1453,60 +749,17 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
-  /sections/batch-write:
-    post:
-      tags: [Sections]
-      operationId: batchWriteSections
-      summary: Write several sections at once
-      description: |
-        Up to `maxBatchSize` writes, in any of the caller's vaults, applied together or not at all:
-        the sections of one record, or a move (a deletion in one vault and a first write in
-        another). Each write follows the rules of `writeSection`.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/BatchWriteRequest'
-      responses:
-        '200':
-          description: The stored writes without their ciphertext, in request order.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/BatchWriteResponse'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
-        '410':
-          $ref: '#/components/responses/Gone'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /section-headers/batch-get:
+  /vaults/{vaultId}/section-headers/batch-get:
     post:
       tags: [Sections]
       operationId: batchGetSectionHeaders
       summary: Get the latest write headers of several sections
       description: |
-        The latest write of each named section, without its ciphertext, as `listVaultSectionHeaders`
-        gives it: what a writer reads before chaining its writes (`PROTOCOL.md` §8.3). Up to
-        `maxBatchSize` distinct sections, in any vaults. A section that was never written, or that
-        lives in a vault the caller is not a member of or that was deleted, is listed in `missing`
-        instead: the answer tells them apart no more than `getSection` does.
+        The latest write of each named section, without its ciphertext: what a writer reads before chaining
+        its writes (`PROTOCOL.md` §8.3). Up to `maxBatchSize` distinct sections. One that was never written
+        is listed in `missing`, and the end of each node named that ended in `ended`.
+      parameters:
+        - $ref: '#/components/parameters/VaultId'
       requestBody:
         required: true
         content:
@@ -1524,10 +777,16 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '410':
           $ref: '#/components/responses/Gone'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
@@ -1538,22 +797,24 @@ paths:
   # ------------------------------------------------------------------------------------------
   # Nodes
   # ------------------------------------------------------------------------------------------
-  /nodes/{nodeId}:
+  /vaults/{vaultId}/nodes/{nodeId}:
     get:
       tags: [Nodes]
       operationId: getNode
       summary: Read a node
       description: |
-        The latest write of each of the node's sections in vaults the caller belongs to, ordered by
-        vault and then section name, one page at a time: at most `maxPageSize` sections and
-        `maxPageBytes` bytes of ciphertext, always at least one section. Pass `nextCursor` back as
-        `cursor` until a page has none. A cursor of another node answers `400 validation_failed`.
+        The latest write of each of the node's sections, deletions included, by section name, one page at a
+        time: at most `maxPageSize` sections and `maxPageBytes` bytes of ciphertext, always at least one
+        section. Pass `nextCursor` back as `cursor` until a page has none. A node that ended answers with its
+        `end` and no sections; an id never used in the vault answers `404 not_found`. A cursor of another node
+        answers `400 validation_failed`.
       parameters:
+        - $ref: '#/components/parameters/VaultId'
         - $ref: '#/components/parameters/NodeId'
         - $ref: '#/components/parameters/Cursor'
       responses:
         '200':
-          description: One page of the node's readable sections.
+          description: One page of the node's sections.
           content:
             application/json:
               schema:
@@ -1562,51 +823,12 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '410':
           $ref: '#/components/responses/Gone'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /nodes/batch-get:
-    post:
-      tags: [Nodes]
-      operationId: batchGetNodes
-      summary: Read several nodes
-      description: |
-        The readable sections of up to `maxBatchSize` distinct nodes, sharing one page's budget
-        (see the `200` response).
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/BatchGetNodesRequest'
-      responses:
-        '200':
-          description: |
-            The readable sections of each node found. The nodes share one page's budget, at most
-            `maxPageSize` sections and `maxPageBytes` bytes of ciphertext, filled node by node in
-            node id order: a node whose sections do not all fit carries `nextCursor` to read on
-            with `getNode`, and nodes the budget did not reach are listed in `unreadNodeIds` to ask
-            for again.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/BatchGetNodesResponse'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '410':
-          $ref: '#/components/responses/Gone'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
@@ -1626,13 +848,6 @@ components:
         Cloak stores no login credentials.
 
   parameters:
-    UserId:
-      name: userId
-      in: path
-      required: true
-      description: Cloak user id, the UUID derived from the host user id (`PROTOCOL.md` §5.0).
-      schema:
-        $ref: '#/components/schemas/Uuid'
     VaultId:
       name: vaultId
       in: path
@@ -1647,13 +862,6 @@ components:
       description: Node id.
       schema:
         $ref: '#/components/schemas/Uuid'
-    SectionName:
-      name: sectionName
-      in: path
-      required: true
-      description: Section name.
-      schema:
-        $ref: '#/components/schemas/SectionName'
     Limit:
       name: limit
       in: query
@@ -1682,11 +890,6 @@ components:
         $ref: '#/components/schemas/Cursor'
 
   headers:
-    Location:
-      description: URL of the created resource.
-      schema:
-        type: string
-        format: uri-reference
     RetryAfter:
       description: Seconds to wait before retrying.
       schema:
@@ -1707,12 +910,12 @@ components:
             status: 400
             code: validation_failed
             detail: The request has 1 invalid field.
-            instance: /cloak/v1/vaults
+            instance: /cloak/v1/vaults/0192f5a4-7c3e-7b1a-9d2e-5f6a7b8c9d0e/changes
             traceId: 4bf92f3577b34da6a3ce929d0e0e4736
             errors:
-              - pointer: /log/role
-                code: enum
-                message: Must be viewer, editor, admin or owner.
+              - pointer: /changes/0/sectionName
+                code: pattern
+                message: Must match ^[a-z][a-z0-9_]{0,63}$.
     Unauthorized:
       description: No valid host session.
       content:
@@ -1726,7 +929,8 @@ components:
             code: unauthenticated
     Forbidden:
       description: |
-        The caller can see the vault but its role is too weak, for example writing as a viewer.
+        The caller can see the vault but its role is too weak, for example writing as a viewer, or they
+        have not accepted it (`not_accepted`).
         Vaults the caller cannot see answer 404 instead.
       content:
         application/problem+json:
@@ -1751,26 +955,33 @@ components:
             code: not_found
     Conflict:
       description: |
-        The request conflicts with the current state. A `pause_held` conflict carries
-        `Retry-After`: when the pause the caller asked for again ends.
-      headers:
-        Retry-After:
-          $ref: '#/components/headers/RetryAfter'
+        The request conflicts with the current state. Nothing was applied.
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
           example:
-            type: urn:cloak:problem:version_conflict
-            title: Version conflict
+            type: urn:cloak:problem:vault_changed
+            title: Vault changed
             status: 409
-            code: version_conflict
+            code: vault_changed
             detail: The section was written by someone else since you read it.
-            currentVersion: 8
+            change: 0
+    UnsupportedMediaType:
+      description: The body is not `application/json`.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: urn:cloak:problem:unsupported_media_type
+            title: Unsupported media type
+            status: 415
+            code: unsupported_media_type
     PayloadTooLarge:
       description: |
-        The body is larger than `Meta.limits.maxRequestBytes`, or a section's ciphertext larger
-        than `Meta.limits.maxSectionBytes`.
+        The body is larger than `Meta.limits.maxRequestBytes`. A ciphertext longer than its schema
+        allows answers `400 validation_failed` like any other broken keyword.
       content:
         application/problem+json:
           schema:
@@ -1781,7 +992,9 @@ components:
             status: 413
             code: payload_too_large
     Gone:
-      description: The caller's identity, or the user the request names, is deleted.
+      description: |
+        The caller's identity, or the user the request names, is deleted (`identity_deleted`), or the
+        node has ended in the vault (`node_ended`).
       content:
         application/problem+json:
           schema:
@@ -1793,9 +1006,7 @@ components:
             code: identity_deleted
     TooManyRequests:
       description: |
-        The host's request guard refused the request, or a member who is not an admin paused a
-        vault's writes again within `Meta.limits.writePauseIntervalSeconds`; retry after
-        `Retry-After`. Nothing was applied.
+        The host's request guard refused the request; retry after `Retry-After`. Nothing was applied.
       headers:
         Retry-After:
           $ref: '#/components/headers/RetryAfter'
@@ -1810,8 +1021,8 @@ components:
             code: rate_limited
     ServiceUnavailable:
       description: |
-        The vault is busy with another change, its section writes are paused for a checkpoint, or
-        the request ran out of database time; retry after `Retry-After`. Nothing was applied.
+        The vault is busy with another change, the request ran out of time, or the database cannot be
+        reached; retry after `Retry-After`. Nothing was applied.
       headers:
         Retry-After:
           $ref: '#/components/headers/RetryAfter'
@@ -1825,7 +1036,9 @@ components:
             status: 503
             code: busy
     InternalError:
-      description: Unexpected server failure. `traceId` identifies it in the server logs.
+      description: |
+        Unexpected server failure. The request may have been applied: read the state before sending it
+        again (`PROTOCOL.md` §12.0). `traceId` identifies the failure in the server logs.
       content:
         application/problem+json:
           schema:
@@ -1846,10 +1059,10 @@ components:
       description: |
         The host application's own id of a user, as its authentication gives it (`PROTOCOL.md`
         §5.0). The user's `userId` is `UUIDv5(715ec4b7-23ef-5724-a2a7-6bd5871ab13d, hostUserId)`;
-        a client accepts a host user id only when it derives that `userId`.
+        a client accepts a host user id only when it derives that `userId`. Without U+0000.
       minLength: 1
       maxLength: 255
-      examples: [user@example.com]
+      examples: [account-17]
     Uuid:
       type: string
       format: uuid
@@ -1860,6 +1073,12 @@ components:
       format: date-time
       description: RFC 3339 instant with offset, microsecond precision.
       examples: ['2026-11-05T10:15:30.123456Z']
+    UnixTime:
+      type: integer
+      format: int64
+      minimum: 1
+      description: Unix time in seconds, as signed messages carry it.
+      examples: [1793871330]
     Base64Url:
       type: string
       contentEncoding: base64url
@@ -1882,7 +1101,9 @@ components:
         - $ref: '#/components/schemas/Base64Url'
       minLength: 2
       maxLength: 65536
-      description: Opaque versioned blob (first byte = format version), at most 48 KiB.
+      description: |
+        Opaque versioned blob (first byte = format version), at most 48 KiB. A format version the
+        server does not know answers `400 validation_failed`, rule `blob_format`.
     SignatureBlob:
       allOf:
         - $ref: '#/components/schemas/Base64Url'
@@ -1899,11 +1120,6 @@ components:
       type: string
       pattern: '^[a-z][a-z0-9_]{0,63}$'
       examples: [general]
-    NodeType:
-      type: string
-      pattern: '^[a-z][a-z0-9_.-]{0,63}$'
-      description: App-defined type, visible to the server.
-      examples: [compute.vps]
     IdentityKeyVersion:
       type: integer
       format: int32
@@ -1913,6 +1129,13 @@ components:
       type: integer
       format: int32
       minimum: 1
+    PreviousKeyVersion:
+      type: integer
+      format: int32
+      minimum: 0
+      description: |
+        The earlier key version a version's `previousWrappedKey` holds, below the version itself: the
+        newest its author could open, or 0 for none, as for version 1 (`PROTOCOL.md` §6.2).
     DataVersion:
       type: integer
       format: int64
@@ -1925,7 +1148,7 @@ components:
       type: integer
       format: int64
       minimum: 1
-      description: Number of a section write within its vault, increasing with every write.
+      description: Number of a section write or of the end of a node within its vault, increasing with every one.
     CryptoSuite:
       type: integer
       format: int32
@@ -1933,9 +1156,35 @@ components:
     Role:
       type: string
       enum: [viewer, editor, admin, owner]
+    VaultKind:
+      type: string
+      enum: [personal, shared]
+      description: |
+        A personal vault has one member for good, its owner. A shared one takes members, and its nodes stay
+        in it (`PROTOCOL.md` §7.2, §12.5).
     LogEntryKind:
       type: string
-      enum: [vault_created, member_added, member_role_set, member_removed, member_keys_replaced, key_rotated, node_created, node_shared, node_unshared, vault_deleted]
+      enum: [vault_created, member_added, member_role_set, member_removed, member_keys_replaced, key_rotated, ownership_transferred, vault_deleted]
+    LogRejection:
+      type: string
+      description: |
+        The rule a refused log entry breaks, by its name in `PROTOCOL.md` §7. A broken rule with an
+        error code of its own is answered with that code instead:
+
+        | Rule | Code |
+        | --- | --- |
+        | `broken_chain`, `wrong_key_version` | `vault_changed` |
+        | A signature or public key §2 refuses | `bad_signature` |
+        | `not_authorized`, when a stronger role would do | `role_required` |
+        | `superseded_keys` | `identity_version_conflict` |
+        | A checkpoint other than the stored writes give | `vault_changed` |
+        | `vault_deleted` | `not_found` |
+        | `malformed` | `validation_failed` |
+        | `invalid_entry`, when a `member_added` names a member | `already_exists` |
+
+        So `not_authorized` here means that no role would do: the entry removes the owner, or sets
+        their role or the author's own.
+      enum: [unexpected_field, invalid_entry, not_authorized, no_owner, unverified_keys, missing_confirmation]
     Cursor:
       type: string
       maxLength: 512
@@ -1946,8 +1195,13 @@ components:
     # ----------------------------------------------------------------------------------------
     Meta:
       type: object
-      required: [apiVersion, protocolVersion, cryptoSuites, blobFormats, limits]
+      required: [apiVersion, protocolVersion, cryptoSuites, blobFormats, limits, now]
       properties:
+        now:
+          description: |
+            The server's clock. A client counts the `notAfter` of a statement from it, not from the
+            device's clock, which may be wrong.
+          $ref: '#/components/schemas/Timestamp'
         apiVersion:
           type: string
           examples: [1.0.0]
@@ -1958,146 +1212,98 @@ components:
           examples: [1]
         cryptoSuites:
           type: array
+          maxItems: 16
           items:
             $ref: '#/components/schemas/CryptoSuite'
         blobFormats:
-          type: object
-          required: [accepted, deprecated]
-          properties:
-            accepted:
-              type: array
-              description: Format versions accepted on write.
-              items:
-                type: integer
-                format: int32
-            deprecated:
-              type: array
-              description: Format versions still readable but rejected on write.
-              items:
-                type: integer
-                format: int32
+          type: array
+          maxItems: 16
+          description: Blob format versions the server accepts (`PROTOCOL.md` §4).
+          items:
+            type: integer
+            format: int32
         limits:
           $ref: '#/components/schemas/Limits'
     Limits:
       type: object
-      required: [maxPendingInvitations, maxPendingInvitationsPerInviter, maxSectionBytes, maxRequestBytes, maxBatchSize, maxPageSize, maxIndexPageSize, maxPageBytes, maxMembersPerVault, maxSectionsPerVault, maxStoredSectionsPerVault, writePauseSeconds, writePauseIntervalSeconds, maxKeyVersions, kdf]
+      description: |
+        The limits an application meets, so it can warn before one is reached. The others are in
+        `PROTOCOL.md` §13.
+      required: [maxSectionBytes, maxRequestBytes, maxChangesPerRequest, maxBatchSize, maxPageSize, maxIndexPageSize, maxPageBytes, maxMembersPerVault, maxSectionsPerNode, maxSectionsPerVault, maxStoredEntriesPerVault]
       properties:
-        maxPendingInvitations:
-          type: integer
-          format: int32
-          description: |
-            Most vaults a user may be added to and not have accepted. Adding one more answers
-            `409 too_many_invitations`; accepting or leaving makes room.
-          examples: [1000]
-        maxPendingInvitationsPerInviter:
-          type: integer
-          format: int32
-          description: |
-            Most vaults one person may add a user to that the user has not accepted. Adding one more
-            answers `409 too_many_invitations`.
-          examples: [100]
         maxSectionBytes:
           type: integer
           format: int32
+          description: |
+            Largest section ciphertext.
           examples: [1048576]
         maxRequestBytes:
           type: integer
           format: int32
           description: |
-            Largest request body. Never below what the largest rotation and checkpoint need, so
-            taking access away always fits. A batch write applies together or not at all, so it is
-            never split: the app keeps each batch within this limit. A larger body answers
-            `413 payload_too_large`.
+            Largest request body, never below 2 MiB. A larger one answers `413 payload_too_large`, and nothing
+            is applied.
           examples: [16777216]
+        maxChangesPerRequest:
+          type: integer
+          format: int32
+          description: |
+            Most changes one `applyChanges` holds. More answer `400 validation_failed`, rule `max_changes`.
+          examples: [2000]
         maxBatchSize:
           type: integer
           format: int32
           description: |
-            Maximum items per batch call, such as sections per batch write or vaults per batch
-            rotation. A rotation's envelopes are bounded by `maxMembersPerVault` instead.
+            Maximum items per batch read, such as vaults or sections.
           examples: [100]
         maxPageSize:
           type: integer
           format: int32
-          description: Largest page, and most sections one response with ciphertext holds.
+          description: |
+            Largest page, and most sections one response with ciphertext holds.
           examples: [100]
         maxIndexPageSize:
           type: integer
           format: int32
-          description: Page size of index listings (section headers, checkpoint leaves).
+          description: |
+            Page size of index listings (section headers, checkpoint leaves).
           examples: [1000]
         maxPageBytes:
           type: integer
           format: int32
           description: |
-            Most bytes of section ciphertext one response carries (the section feed, node reads).
-            A response holds whole sections, always at least one, so it is never below
-            `maxSectionBytes`.
+            Most bytes of section ciphertext one response carries. A response holds whole sections, always at
+            least one, so it is never below `maxSectionBytes`.
           examples: [8388608]
         maxMembersPerVault:
           type: integer
           format: int32
           description: |
-            Maximum members of one vault, so a rotation fits in one request. Adding one more answers
+            Maximum members of one vault, invited ones included. Adding one more answers
             `400 validation_failed`, rule `max_members`.
+          examples: [1000]
+        maxSectionsPerNode:
+          type: integer
+          format: int32
+          description: |
+            Maximum live sections of one node. One more answers `400 validation_failed`, rule
+            `max_node_sections`.
           examples: [1000]
         maxSectionsPerVault:
           type: integer
           format: int32
           description: |
-            Maximum live sections of one vault, so a checkpoint stays bounded; a deleted section
-            does not count. Writing one more answers `400 validation_failed`, rule `max_sections`.
+            Maximum live sections of one vault, so a checkpoint stays bounded. One more answers
+            `400 validation_failed`, rule `max_sections`.
+          examples: [10000]
+        maxStoredEntriesPerVault:
+          type: integer
+          format: int32
+          description: |
+            Maximum entries one vault stores in its life: live sections, deleted sections and ended nodes
+            (`PROTOCOL.md` §13). Creating a section beyond it answers `400 validation_failed`, rule
+            `max_stored_entries`; changing or deleting never does.
           examples: [100000]
-        maxStoredSectionsPerVault:
-          type: integer
-          format: int32
-          description: |
-            Maximum sections one vault stores, deleted ones included: a deletion is kept without
-            content so the section's next write chains to it. Creating a section beyond it answers
-            `400 validation_failed`, rule `max_stored_sections`; writing an existing one never does.
-          examples: [1000000]
-        writePauseSeconds:
-          type: integer
-          format: int32
-          description: How long a write pause holds a vault, unless it ends sooner.
-          examples: [30]
-        writePauseIntervalSeconds:
-          type: integer
-          format: int32
-          description: |
-            Least time between two pauses of one vault by the same member who is not an admin,
-            renewals included.
-          examples: [300]
-        maxKeyVersions:
-          type: integer
-          format: int32
-          description: |
-            Most key versions of one identity, so the chain of key statements a reader verifies
-            stays bounded. A key replacement past it answers `400 validation_failed`, rule
-            `max_key_versions`.
-          examples: [100]
-        kdf:
-          type: object
-          description: Argon2id bounds; clients refuse parameters outside them (`PROTOCOL.md` §5.3).
-          required: [minMemoryKib, maxMemoryKib, minIterations, maxIterations]
-          properties:
-            minMemoryKib:
-              type: integer
-              format: int32
-              examples: [65536]
-            maxMemoryKib:
-              type: integer
-              format: int32
-              examples: [1048576]
-            minIterations:
-              type: integer
-              format: int32
-              examples: [2]
-            maxIterations:
-              type: integer
-              format: int32
-              examples: [10]
-
     # ----------------------------------------------------------------------------------------
     # Identity and users
     # ----------------------------------------------------------------------------------------
@@ -2178,6 +1384,7 @@ components:
             because of it, such as not sealing vault keys to the user.
         versions:
           type: array
+          maxItems: 100
           description: Every key version, oldest first.
           items:
             $ref: '#/components/schemas/KeyStatement'
@@ -2204,8 +1411,63 @@ components:
           $ref: '#/components/schemas/Timestamp'
         updatedAt:
           $ref: '#/components/schemas/Timestamp'
+    ReplaceKeysRequest:
+      type: object
+      required: [expectedKeyVersion, encryptionPublicKey, signingPublicKey, recoverySigningPublicKey, signature, recoverySignature, notAfter, replacementSignature, kdf, privateKeyBundle, recoveryKeyBundle]
+      properties:
+        expectedKeyVersion:
+          description: The current key version, which the new one follows.
+          $ref: '#/components/schemas/IdentityKeyVersion'
+        encryptionPublicKey:
+          $ref: '#/components/schemas/Key32'
+        signingPublicKey:
+          $ref: '#/components/schemas/Key32'
+        recoverySigningPublicKey:
+          $ref: '#/components/schemas/Key32'
+        signature:
+          description: Signature of the new key statement by the new signing key.
+          $ref: '#/components/schemas/SignatureBlob'
+        recoverySignature:
+          description: Signature of the new key statement by the current version's recovery signing key.
+          $ref: '#/components/schemas/SignatureBlob'
+        notAfter:
+          description: After this time the request is refused; at most 10 minutes ahead.
+          $ref: '#/components/schemas/UnixTime'
+        replacementSignature:
+          description: Signature of the `keyReplacement` by the new signing key.
+          $ref: '#/components/schemas/SignatureBlob'
+        kdf:
+          $ref: '#/components/schemas/KdfParams'
+        privateKeyBundle:
+          $ref: '#/components/schemas/Blob'
+        recoveryKeyBundle:
+          $ref: '#/components/schemas/Blob'
+    DeleteIdentityRequest:
+      type: object
+      required: [keyVersion, credentialsVersion, notAfter, signature, recoverySignature]
+      properties:
+        keyVersion:
+          description: The caller's current key version, which signs; any other answers `409 identity_version_conflict`.
+          $ref: '#/components/schemas/IdentityKeyVersion'
+        credentialsVersion:
+          type: integer
+          format: int32
+          minimum: 1
+          description: The caller's current credentials version; any other answers `409 credentials_version_conflict`.
+        notAfter:
+          description: After this time the request is refused; at most 10 minutes ahead.
+          $ref: '#/components/schemas/UnixTime'
+        signature:
+          description: The `identityDeletion` (`PROTOCOL.md` §5.7), signed with the current signing key.
+          $ref: '#/components/schemas/SignatureBlob'
+        recoverySignature:
+          description: The same statement, signed with the current version's recovery signing key.
+          $ref: '#/components/schemas/SignatureBlob'
     RegisterIdentityRequest:
       type: object
+      description: |
+        A public key that `PROTOCOL.md` §2 or §5.1 refuses answers `400 validation_failed`, rule
+        `public_key` on its field.
       required: [cryptoSuite, encryptionPublicKey, signingPublicKey, recoverySigningPublicKey, signature, kdf, privateKeyBundle, recoveryKeyBundle]
       properties:
         cryptoSuite:
@@ -2227,8 +1489,11 @@ components:
           $ref: '#/components/schemas/Blob'
     UpdateCredentialsRequest:
       type: object
-      required: [expectedCredentialsVersion, kdf, privateKeyBundle, signature]
+      required: [keyVersion, expectedCredentialsVersion, kdf, privateKeyBundle, signature]
       properties:
+        keyVersion:
+          description: The caller's current key version, which signs.
+          $ref: '#/components/schemas/IdentityKeyVersion'
         expectedCredentialsVersion:
           type: integer
           format: int32
@@ -2239,108 +1504,26 @@ components:
           $ref: '#/components/schemas/Blob'
         signature:
           description: |
-            `credentialsStatement` (`PROTOCOL.md` §5.4) for version `expectedCredentialsVersion + 1`,
+            `credentialsStatement` (`PROTOCOL.md` §5.5) for version `expectedCredentialsVersion + 1`,
             signed with the caller's current signing key.
-          $ref: '#/components/schemas/SignatureBlob'
-    DeleteIdentityRequest:
-      type: object
-      required: [credentialsVersion, notAfter, signature]
-      properties:
-        credentialsVersion:
-          type: integer
-          format: int32
-          minimum: 1
-          description: The caller's current credentials version.
-        notAfter:
-          type: integer
-          format: int64
-          description: Unix time in seconds after which the statement is refused; at most 10 minutes ahead.
-        signature:
-          description: The identity deletion statement (`PROTOCOL.md` §5.7), signed with the current signing key.
-          $ref: '#/components/schemas/SignatureBlob'
-    LogEntryRequest:
-      type: object
-      required: [log]
-      properties:
-        log:
-          $ref: '#/components/schemas/LogEntryInput'
-    BatchAppendNodeEntriesRequest:
-      type: object
-      required: [log]
-      properties:
-        log:
-          type: array
-          description: Signed `node_created` entries by the caller, each with `requestEnd` true, in `seq` order.
-          minItems: 1
-          maxItems: 100
-          items:
-            $ref: '#/components/schemas/LogEntryInput'
-    Acceptance:
-      type: object
-      description: An acceptance signed with the caller's current identity keys (`PROTOCOL.md` §9).
-      required: [keyVersion, signature]
-      properties:
-        keyVersion:
-          description: The caller's current identity key version, whose signing key signed it.
-          $ref: '#/components/schemas/IdentityKeyVersion'
-        signature:
-          $ref: '#/components/schemas/SignatureBlob'
-    AcceptInviterRequest:
-      type: object
-      required: [inviterUserId, keyVersion, signature]
-      properties:
-        inviterUserId:
-          $ref: '#/components/schemas/Uuid'
-        keyVersion:
-          description: The caller's current identity key version, whose signing key signed it.
-          $ref: '#/components/schemas/IdentityKeyVersion'
-        signature:
-          description: The caller's `inviterAcceptance` of the person (`PROTOCOL.md` §9).
           $ref: '#/components/schemas/SignatureBlob'
     VaultAcceptance:
       type: object
       description: |
-        The caller's signed acceptance of a vault (`PROTOCOL.md` §9): its `vaultAcceptance`, or,
-        with `inviterUserId`, the `inviterAcceptance` of the person who added them. A client checks
-        the signature and, for an inviter, that the verified log names them as who added the caller.
-      required: [keyVersion, signature]
+        The caller's signed `vaultAcceptance` of a vault (`PROTOCOL.md` §9). A client checks the
+        signature over the head of its verified log.
+      required: [logSeq, keyVersion, signature, acceptedAt]
       properties:
-        inviterUserId:
-          $ref: '#/components/schemas/Uuid'
+        logSeq:
+          description: The accepted head.
+          $ref: '#/components/schemas/LogSeq'
         keyVersion:
           $ref: '#/components/schemas/IdentityKeyVersion'
         signature:
           $ref: '#/components/schemas/SignatureBlob'
-    NodeKey:
-      type: string
-      minLength: 1
-      maxLength: 255
-      description: The application's key for a node, 1 to 255 bytes of UTF-8 (`PROTOCOL.md` §8.1).
-    ReplaceKeysRequest:
-      type: object
-      required: [expectedKeyVersion, encryptionPublicKey, signingPublicKey, recoverySigningPublicKey, signature, recoverySignature, kdf, privateKeyBundle, recoveryKeyBundle]
-      properties:
-        expectedKeyVersion:
-          description: The current key version, which the new one follows.
-          $ref: '#/components/schemas/IdentityKeyVersion'
-        encryptionPublicKey:
-          $ref: '#/components/schemas/Key32'
-        signingPublicKey:
-          $ref: '#/components/schemas/Key32'
-        recoverySigningPublicKey:
-          $ref: '#/components/schemas/Key32'
-        signature:
-          description: Signature of the new key statement by the new signing key.
-          $ref: '#/components/schemas/SignatureBlob'
-        recoverySignature:
-          description: Signature of the new key statement by the current version's recovery signing key.
-          $ref: '#/components/schemas/SignatureBlob'
-        kdf:
-          $ref: '#/components/schemas/KdfParams'
-        privateKeyBundle:
-          $ref: '#/components/schemas/Blob'
-        recoveryKeyBundle:
-          $ref: '#/components/schemas/Blob'
+        acceptedAt:
+          description: When the server stored it; its word, unsigned.
+          $ref: '#/components/schemas/Timestamp'
     BatchGetUserKeysRequest:
       type: object
       required: [userIds]
@@ -2358,10 +1541,12 @@ components:
       properties:
         items:
           type: array
+          maxItems: 100
           items:
             $ref: '#/components/schemas/UserKeys'
         missingUserIds:
           type: array
+          maxItems: 100
           items:
             $ref: '#/components/schemas/Uuid'
 
@@ -2391,6 +1576,7 @@ components:
       properties:
         items:
           type: array
+          maxItems: 100
           items:
             type: object
             required: [vaultId, found]
@@ -2404,74 +1590,47 @@ components:
                 $ref: '#/components/schemas/Vault'
               log:
                 $ref: '#/components/schemas/VaultLogPage'
-    BatchRotateVaultsRequest:
-      type: object
-      required: [items]
-      properties:
-        items:
-          type: array
-          minItems: 1
-          maxItems: 100
-          items:
-            allOf:
-              - $ref: '#/components/schemas/RotateVaultRequest'
-              - type: object
-                required: [vaultId]
-                properties:
-                  vaultId:
-                    $ref: '#/components/schemas/Uuid'
-    BatchRotateVaultsResponse:
-      type: object
-      required: [items]
-      properties:
-        items:
-          type: array
-          items:
-            $ref: '#/components/schemas/Vault'
-    WritePauseRequest:
-      type: object
-      required: [vaultIds]
-      properties:
-        vaultIds:
-          type: array
-          minItems: 1
-          maxItems: 100
-          uniqueItems: true
-          items:
-            $ref: '#/components/schemas/Uuid'
-    WritePause:
-      type: object
-      required: [expiresAt]
-      properties:
-        expiresAt:
-          $ref: '#/components/schemas/Timestamp'
     Vault:
       type: object
       description: |
         A vault as the server describes it to a member. Clients trust none of it until it matches
         the verified log: `role`, `keyVersion` and the head are claims.
-      required: [id, role, keyVersion, logSeq, logHeadHash, createdByUserId, createdAt, accepted, deleted]
+      required: [id, kind, role, keyVersion, logSeq, logHeadHash, createdByUserId, createdAt, accepted, unacceptedUserIds, deleted]
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
+        kind:
+          $ref: '#/components/schemas/VaultKind'
         accepted:
           type: boolean
-          description: Whether the server lists the vault as accepted by the caller (`PROTOCOL.md` §12.4).
+          description: |
+            Whether the caller accepted the vault with their current keys (`PROTOCOL.md` §12.4).
         acceptance:
-          description: The caller's signed acceptance; absent while they have not accepted.
+          description: |
+            The caller's latest signed acceptance in this membership. With `accepted` false it is signed
+            with earlier keys and waits to be renewed (§5.6); absent, the vault is an invitation.
           $ref: '#/components/schemas/VaultAcceptance'
         addedByUserId:
           description: Who added the caller, from the log; absent for the vault's creator.
           $ref: '#/components/schemas/Uuid'
+        unacceptedUserIds:
+          type: array
+          maxItems: 1000
+          description: |
+            The members who have not accepted the vault yet, not even with keys they have replaced since. The
+            server's word: nothing in the log says it.
+          items:
+            $ref: '#/components/schemas/Uuid'
         deleted:
           type: boolean
-          description: Whether the log ends in `vault_deleted`; the content is gone and only the log remains.
+          description: Whether the log ends in `vault_deleted`; the content is gone and only the log remains, for those who ever accepted the vault.
         role:
           $ref: '#/components/schemas/Role'
         keyVersion:
           $ref: '#/components/schemas/VaultKeyVersion'
         keyEnvelope:
-          description: The caller's envelope of the current key; absent while it awaits delivery.
+          description: |
+            The current key sealed to the caller; absent while there is none.
           $ref: '#/components/schemas/Blob'
         envelopeUserKeyVersion:
           description: The caller's key version the envelope is sealed to.
@@ -2484,30 +1643,23 @@ components:
           $ref: '#/components/schemas/Uuid'
         createdAt:
           $ref: '#/components/schemas/Timestamp'
-    CreateVaultRequest:
-      type: object
-      required: [id, keyEnvelope, log, acceptance]
-      properties:
-        id:
-          $ref: '#/components/schemas/Uuid'
-        keyEnvelope:
-          description: Key version 1 sealed to the caller's current keys.
-          $ref: '#/components/schemas/Blob'
-        log:
-          description: The signed `vault_created` entry.
-          $ref: '#/components/schemas/LogEntryInput'
-        acceptance:
-          description: The creator's `vaultAcceptance` of the new vault, signed with the keys that sign the entry.
-          $ref: '#/components/schemas/Acceptance'
     VaultKey:
       type: object
-      required: [version, createdAt]
+      required: [version, previousVersion, envelopes, createdAt]
       properties:
         version:
           $ref: '#/components/schemas/VaultKeyVersion'
+        previousVersion:
+          $ref: '#/components/schemas/PreviousKeyVersion'
         previousWrappedKey:
-          description: The previous version wrapped by this one; absent for version 1.
+          description: The key of `previousVersion` wrapped by this one; absent when that is 0.
           $ref: '#/components/schemas/Blob'
+        envelopes:
+          type: array
+          maxItems: 100
+          description: This version sealed to the caller, one for each of their key versions that has one.
+          items:
+            $ref: '#/components/schemas/ReceivedEnvelope'
         createdAt:
           $ref: '#/components/schemas/Timestamp'
     VaultKeyList:
@@ -2516,6 +1668,7 @@ components:
       properties:
         items:
           type: array
+          maxItems: 100
           items:
             $ref: '#/components/schemas/VaultKey'
     LogEntryInput:
@@ -2523,12 +1676,15 @@ components:
       description: |
         One signed log entry as a client sends it (`PROTOCOL.md` §7.1). The server fills in the
         vault id, the previous hash and the author, rebuilds the message and checks the signature.
-      required: [seq, kind, keyVersion, requestEnd, authorKeyVersion, signature]
+      required: [seq, kind, keyVersion, authorKeyVersion, signature]
       properties:
         seq:
           $ref: '#/components/schemas/LogSeq'
         kind:
           $ref: '#/components/schemas/LogEntryKind'
+        vaultKind:
+          description: Only on `vault_created`; it never changes.
+          $ref: '#/components/schemas/VaultKind'
         subjectUserId:
           $ref: '#/components/schemas/Uuid'
         role:
@@ -2543,27 +1699,16 @@ components:
         keyCommitment:
           $ref: '#/components/schemas/Key32'
         checkpoint:
-          description: Merkle root over the latest write of every section of the vault.
+          description: Only on `key_rotated`; the Merkle root over the latest write of every live section of the vault.
           $ref: '#/components/schemas/Key32'
-        requestEnd:
-          type: boolean
-          description: True on the last entry of the request.
         authorKeyVersion:
           $ref: '#/components/schemas/IdentityKeyVersion'
-        nodeId:
-          description: The node a node entry creates, shares or takes back.
-          $ref: '#/components/schemas/Uuid'
-        homeVaultId:
-          description: The home vault of the node `node_shared` shares.
-          $ref: '#/components/schemas/Uuid'
-        nodeKey:
-          $ref: '#/components/schemas/NodeKey'
-        sections:
-          description: '`*`, or section names in ascending byte order, comma-joined (`PROTOCOL.md` §7.1).'
-          type: string
-          minLength: 1
-          maxLength: 6500
         signature:
+          $ref: '#/components/schemas/SignatureBlob'
+        confirmationSignature:
+          description: |
+            The confirmation (`PROTOCOL.md` §7.1): the same message, signed with the author's recovery
+            signing key. Only, and always, on `ownership_transferred`.
           $ref: '#/components/schemas/SignatureBlob'
     LogEntry:
       allOf:
@@ -2584,6 +1729,7 @@ components:
       properties:
         items:
           type: array
+          maxItems: 100
           items:
             $ref: '#/components/schemas/LogEntry'
         headSeq:
@@ -2601,32 +1747,6 @@ components:
           $ref: '#/components/schemas/DataVersion'
         writeHash:
           $ref: '#/components/schemas/Key32'
-    LeftOutWrite:
-      type: object
-      description: A section's latest write that a checkpoint leaves out.
-      required: [nodeId, sectionName, writeHash]
-      properties:
-        nodeId:
-          $ref: '#/components/schemas/Uuid'
-        sectionName:
-          $ref: '#/components/schemas/SectionName'
-        writeHash:
-          $ref: '#/components/schemas/Key32'
-    LeafProof:
-      type: object
-      required: [index, leaf, path]
-      properties:
-        index:
-          type: integer
-          format: int64
-          minimum: 0
-        leaf:
-          $ref: '#/components/schemas/CheckpointLeaf'
-        path:
-          type: array
-          description: RFC 6962 audit path, leaf to root.
-          items:
-            $ref: '#/components/schemas/Key32'
     CheckpointLeafPage:
       allOf:
         - $ref: '#/components/schemas/PageInfo'
@@ -2636,205 +1756,208 @@ components:
             checkpointSeq:
               $ref: '#/components/schemas/LogSeq'
             size:
-              description: Number of leaves in the checkpoint.
+              description: Number of leaves in the checkpoint. Unsigned until all leaves are read.
               type: integer
               format: int32
               minimum: 0
             leaves:
               type: array
+              maxItems: 1000
               items:
                 $ref: '#/components/schemas/CheckpointLeaf'
-    CheckpointProofQuery:
+    # ----------------------------------------------------------------------------------------
+    # Changes
+    # ----------------------------------------------------------------------------------------
+    ApplyChangesRequest:
       type: object
-      required: [checkpointSeq, nodeId, sectionName]
+      required: [changes]
       properties:
-        checkpointSeq:
-          $ref: '#/components/schemas/LogSeq'
-        nodeId:
-          $ref: '#/components/schemas/Uuid'
-        sectionName:
-          $ref: '#/components/schemas/SectionName'
-    BatchGetCheckpointProofsRequest:
-      type: object
-      required: [items]
-      properties:
-        items:
+        changes:
           type: array
-          description: Up to `maxBatchSize` distinct queries.
+          description: What to change, in the order to apply it.
           minItems: 1
-          maxItems: 100
+          maxItems: 2000
           items:
-            $ref: '#/components/schemas/CheckpointProofQuery'
-    BatchGetCheckpointProofsResponse:
+            $ref: '#/components/schemas/Change'
+    ChangedVault:
       type: object
-      required: [items]
+      description: The vault after the request. Unsigned; the client knows what it signed and compares.
+      required: [vaultId, logSeq, logHeadHash, lastChangeSeq]
       properties:
-        items:
-          type: array
-          description: One proof per query, in request order.
-          items:
-            $ref: '#/components/schemas/CheckpointProof'
-    CheckpointProof:
-      type: object
-      description: |
-        Either `inclusion`, the section's leaf, or `before` and `after`, the leaves around where it
-        would be (either absent at an edge), showing it is not in the checkpoint.
-      required: [checkpointSeq, size]
-      properties:
-        checkpointSeq:
+        vaultId:
+          $ref: '#/components/schemas/Uuid'
+        logSeq:
           $ref: '#/components/schemas/LogSeq'
-        size:
+        logHeadHash:
+          $ref: '#/components/schemas/Key32'
+        lastChangeSeq:
+          description: The vault's latest change number; 0 when nothing was ever written.
           type: integer
           format: int64
           minimum: 0
-        inclusion:
-          $ref: '#/components/schemas/LeafProof'
-        before:
-          $ref: '#/components/schemas/LeafProof'
-        after:
-          $ref: '#/components/schemas/LeafProof'
+    Change:
+      description: One change of a vault, told apart by `type`.
+      oneOf:
+        - $ref: '#/components/schemas/CreateVaultChange'
+        - $ref: '#/components/schemas/AppendEntryChange'
+        - $ref: '#/components/schemas/AddMemberChange'
+        - $ref: '#/components/schemas/RotateVaultChange'
+        - $ref: '#/components/schemas/AcceptVaultChange'
+        - $ref: '#/components/schemas/WriteSectionChange'
+        - $ref: '#/components/schemas/DeleteNodeChange'
+      discriminator:
+        propertyName: type
+        mapping:
+          create_vault: '#/components/schemas/CreateVaultChange'
+          append_entry: '#/components/schemas/AppendEntryChange'
+          add_member: '#/components/schemas/AddMemberChange'
+          rotate_vault: '#/components/schemas/RotateVaultChange'
+          accept_vault: '#/components/schemas/AcceptVaultChange'
+          write_section: '#/components/schemas/WriteSectionChange'
+          delete_node: '#/components/schemas/DeleteNodeChange'
+    CreateVaultChange:
+      type: object
+      description: |
+        Creates the vault, personal or shared as `vaultKind` of the entry says, with the caller as owner,
+        its key version 1 sealed to the caller, its signed `vault_created` entry and the caller's
+        acceptance. The first change of its request, or `400 validation_failed`, rule `position`. An id
+        ever used, also by a vault deleted since, answers `409 already_exists`, one more vault than a person may have accepted
+        `409 too_many_vaults`.
+      required: [type, keyEnvelope, log, acceptance]
+      properties:
+        type:
+          type: string
+          enum: [create_vault]
+        keyEnvelope:
+          description: Key version 1 sealed to the caller's current keys.
+          $ref: '#/components/schemas/Blob'
+        log:
+          description: The signed `vault_created` entry.
+          $ref: '#/components/schemas/LogEntryInput'
+        acceptance:
+          description: The creator's `vaultAcceptance` of the new vault, signed with the keys that sign the entry.
+          $ref: '#/components/schemas/AcceptanceSignature'
+    AppendEntryChange:
+      type: object
+      description: |
+        Appends one signed entry that needs nothing beside it (`PROTOCOL.md` §7.2):
 
-    # ----------------------------------------------------------------------------------------
-    # Members
-    # ----------------------------------------------------------------------------------------
-    AddMemberRequest:
-      type: object
-      required: [userId, role, keyVersion, userKeyVersion, keyEnvelope, log]
+        - `member_role_set`: a member becomes a viewer, editor or admin; it applies at once. A
+          stronger role for one who replaced the keys the vault names answers
+          `409 identity_version_conflict` with their `userId`;
+        - `member_removed`: a person is removed, or the caller leaves; access ends at once;
+        - `member_keys_replaced`: records the caller's current keys. The earlier ones lose every right in
+          the vault;
+        - `ownership_transferred`: with the owner's `confirmationSignature`. The new owner must have
+          accepted the vault with their current keys, or it answers `403 not_accepted` with their
+          `userId`;
+        - `vault_deleted`: removes the vault's keys, envelopes, sections, ended nodes and checkpoint leaves,
+          and the members who never accepted it. The log and member list stay, so members verify who deleted it.
+          The last change of its request, or `400 validation_failed`, rule `position`.
+      required: [type, log]
       properties:
-        userId:
-          $ref: '#/components/schemas/Uuid'
-        role:
-          $ref: '#/components/schemas/Role'
-        keyVersion:
-          description: The vault's current key version, which the envelope holds.
-          $ref: '#/components/schemas/VaultKeyVersion'
-        userKeyVersion:
-          description: The member's key version the envelope is sealed to; the one `member_added` commits.
-          $ref: '#/components/schemas/IdentityKeyVersion'
-        keyEnvelope:
-          $ref: '#/components/schemas/Blob'
+        type:
+          type: string
+          enum: [append_entry]
         log:
           $ref: '#/components/schemas/LogEntryInput'
-    SetMemberRoleRequest:
+    AddMemberChange:
       type: object
-      required: [role, log]
+      description: |
+        Invites the subject of the signed `member_added` entry, with its role, and seals the
+        vault keys to the key version the entry commits, their newest. Needs an admin, or the owner to
+        add an admin. A person who holds as many active invitations as allowed, in all or from the caller,
+        answers `400 validation_failed`, rule `max_invitations`.
+      required: [type, keyEnvelopes, log]
       properties:
-        role:
-          $ref: '#/components/schemas/Role'
-        log:
-          $ref: '#/components/schemas/LogEntryInput'
-        leftOut:
+        type:
+          type: string
+          enum: [add_member]
+        keyEnvelopes:
           type: array
+          minItems: 1
           maxItems: 10000
           description: |
-            Latest writes the checkpoint leaves out (`PROTOCOL.md` §7.5); omitted when none. The
-            server checks the signed checkpoint against the stored latest writes minus these.
+            The current key, which must be among them (`409 vault_changed` otherwise), and every version
+            the caller can open that it does not lead to (`PROTOCOL.md` §6.3), each version once.
           items:
-            $ref: '#/components/schemas/LeftOutWrite'
-    DeliverEnvelopeRequest:
-      type: object
-      required: [keyVersion, userKeyVersion, keyEnvelope]
-      properties:
-        keyVersion:
-          $ref: '#/components/schemas/VaultKeyVersion'
-        userKeyVersion:
-          $ref: '#/components/schemas/IdentityKeyVersion'
-        keyEnvelope:
-          $ref: '#/components/schemas/Blob'
-    LeaveVaultRequest:
-      type: object
-      required: [log]
-      properties:
+            $ref: '#/components/schemas/VersionEnvelope'
         log:
-          description: The signed `member_removed` with the caller as subject.
           $ref: '#/components/schemas/LogEntryInput'
-        leftOut:
-          type: array
-          maxItems: 10000
-          description: |
-            Latest writes the checkpoint leaves out (`PROTOCOL.md` §7.5); omitted when none. The
-            server checks the signed checkpoint against the stored latest writes minus these.
-          items:
-            $ref: '#/components/schemas/LeftOutWrite'
-    MemberEnvelope:
+    RotateVaultChange:
       type: object
-      required: [userId, userKeyVersion, keyEnvelope]
+      description: |
+        Rotates the vault key (`PROTOCOL.md` §7.4): `key_rotated` with its commitment and checkpoint, the
+        newest earlier key the caller can open wrapped by the new one, and an envelope for every member
+        who is not deleted, sealed to their newest key version. When the envelopes or the checkpoint do
+        not fit, it answers `409 vault_changed`. The problem names in `userIds` the members whose envelope
+        is missing, too many or not for their newest keys; when the log did not move, the problem holds in
+        `changes` what was written after `throughChangeSeq`, so the client can build the next checkpoint at
+        once.
+        The only change of its request, or `400 validation_failed`, rule `position`.
+      required: [type, previousVersion, envelopes, log, throughChangeSeq]
       properties:
-        userId:
-          $ref: '#/components/schemas/Uuid'
-        userKeyVersion:
-          $ref: '#/components/schemas/IdentityKeyVersion'
-        keyEnvelope:
-          $ref: '#/components/schemas/Blob'
-    RotateVaultRequest:
-      type: object
-      required: [keyVersion, previousWrappedKey, envelopes, log]
-      properties:
-        keyVersion:
-          description: The new key version.
-          $ref: '#/components/schemas/VaultKeyVersion'
+        type:
+          type: string
+          enum: [rotate_vault]
+        previousVersion:
+          $ref: '#/components/schemas/PreviousKeyVersion'
         previousWrappedKey:
-          description: The current key wrapped by the new one.
+          description: |
+            The key of `previousVersion` wrapped by the new one; absent exactly when that is 0
+            (`400 validation_failed`, rule `previous_version`, otherwise).
           $ref: '#/components/schemas/Blob'
         envelopes:
           type: array
+          minItems: 1
           maxItems: 1000
-          description: The new key for every remaining member whose key version is not superseded.
+          description: The new key for every member who is not deleted, the caller included.
           items:
             $ref: '#/components/schemas/MemberEnvelope'
+        throughChangeSeq:
+          description: The vault's latest change number the checkpoint covers. Unsigned.
+          type: integer
+          format: int64
+          minimum: 0
         log:
-          type: array
-          minItems: 1
-          maxItems: 101
-          description: Zero or more `member_removed`, then `key_rotated`.
-          items:
-            $ref: '#/components/schemas/LogEntryInput'
-        leftOut:
-          type: array
-          maxItems: 10000
-          description: |
-            Latest writes the checkpoint leaves out (`PROTOCOL.md` §7.5); omitted when none. The
-            server checks the signed checkpoint against the stored latest writes minus these.
-          items:
-            $ref: '#/components/schemas/LeftOutWrite'
-    RecordKeyReplacementRequest:
-      type: object
-      required: [log]
-      properties:
-        log:
-          description: The signed `member_keys_replaced`.
           $ref: '#/components/schemas/LogEntryInput'
-        keyEnvelope:
-          description: |
-            The current vault key sealed to the caller's new keys. Absent when the caller does not
-            hold the current key, because a rotation skipped their superseded keys; an admin then
-            delivers it.
-          $ref: '#/components/schemas/Blob'
-        leftOut:
-          type: array
-          maxItems: 10000
-          description: |
-            Latest writes the checkpoint leaves out (`PROTOCOL.md` §7.5); omitted when none. The
-            server checks the signed checkpoint against the stored latest writes minus these.
-          items:
-            $ref: '#/components/schemas/LeftOutWrite'
-
-    # ----------------------------------------------------------------------------------------
-    # Sections and nodes
-    # ----------------------------------------------------------------------------------------
-    SectionWriteInput:
+    AcceptVaultChange:
       type: object
-      description: One signed section write (`PROTOCOL.md` §8.2); the writer is the caller.
-      required: [nodeType, homeVaultId, ownerUserId, nodeKey, vaultKeyVersion, dataVersion, deleted, logSeq, logHeadHash, writerKeyVersion, signature]
+      description: |
+        The caller's `vaultAcceptance` of a vault they were added to (`PROTOCOL.md` §9, §12.4), which the
+        vault's view then carries. While an acceptance signed with the caller's current keys stands,
+        another changes nothing and succeeds. A `logSeq` that is no head, is older than the entry that
+        made the caller a member, or where the vault does not commit the keys that sign, answers
+        `400 validation_failed`, rule `head`. An invitation that ended answers `404 not_found`.
+      required: [type, acceptance]
       properties:
-        nodeType:
-          $ref: '#/components/schemas/NodeType'
-        homeVaultId:
+        type:
+          type: string
+          enum: [accept_vault]
+        acceptance:
+          $ref: '#/components/schemas/AcceptanceSignature'
+    WriteSectionChange:
+      type: object
+      description: |
+        Creates, changes or deletes a section with one signed write (`PROTOCOL.md` §8.3) by the caller. It
+        cites the current log head, uses the current key version, and chains to the stored latest write;
+        otherwise it answers `409 vault_changed`. A node that has ended answers `410 node_ended`. A
+        request that leaves the node without a live section answers `400 validation_failed`, rule
+        `last_section`: `delete_node` ends it.
+      required: [type, nodeId, createsNode, sectionName, vaultKeyVersion, dataVersion, deleted, logSeq, logHeadHash, writerKeyVersion, signature]
+      properties:
+        type:
+          type: string
+          enum: [write_section]
+        nodeId:
           $ref: '#/components/schemas/Uuid'
-        ownerUserId:
-          $ref: '#/components/schemas/Uuid'
-        nodeKey:
-          $ref: '#/components/schemas/NodeKey'
+        createsNode:
+          type: boolean
+          description: |
+            Whether this request creates the node, the same on every write of it in the request (rule
+            `creates_node` otherwise). Unsigned. True where the node exists answers `409 already_exists`, false for an id never used `404 not_found`, and either for a node that has ended `410 node_ended`.
+        sectionName:
+          $ref: '#/components/schemas/SectionName'
         vaultKeyVersion:
           $ref: '#/components/schemas/VaultKeyVersion'
         dataVersion:
@@ -2855,13 +1978,105 @@ components:
           $ref: '#/components/schemas/Ciphertext'
         signature:
           $ref: '#/components/schemas/SignatureBlob'
+    DeleteNodeChange:
+      type: object
+      description: |
+        Ends a node for good with one signature (`PROTOCOL.md` §8.5). It cites the current log head, and
+        `sections` equals the node's live sections; otherwise it answers `409 vault_changed`. A node that
+        has ended answers `410 node_ended`, an id never used `404 not_found`.
+      required: [type, nodeId, sections, logSeq, logHeadHash, writerKeyVersion, signature]
+      properties:
+        type:
+          type: string
+          enum: [delete_node]
+        nodeId:
+          $ref: '#/components/schemas/Uuid'
+        sections:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          description: |
+            Every live section as the user was shown it, each once, by ascending bytes of its name
+            (`400 validation_failed`, rule `order`, otherwise).
+          items:
+            $ref: '#/components/schemas/SeenSection'
+        logSeq:
+          $ref: '#/components/schemas/LogSeq'
+        logHeadHash:
+          $ref: '#/components/schemas/Key32'
+        writerKeyVersion:
+          $ref: '#/components/schemas/IdentityKeyVersion'
+        signature:
+          description: Signature of the `nodeDeletion`.
+          $ref: '#/components/schemas/SignatureBlob'
+    SeenSection:
+      type: object
+      required: [sectionName, dataVersion, writeHash]
+      properties:
+        sectionName:
+          $ref: '#/components/schemas/SectionName'
+        dataVersion:
+          $ref: '#/components/schemas/DataVersion'
+        writeHash:
+          $ref: '#/components/schemas/Key32'
+    AcceptanceSignature:
+      type: object
+      description: |
+        A `vaultAcceptance` signed with the caller's current identity keys (`PROTOCOL.md` §9). The
+        server takes `logHeadHash` from its log.
+      required: [logSeq, keyVersion, signature]
+      properties:
+        logSeq:
+          description: |
+            The head of the vault's log the caller verified, no older than the entry that made them a
+            member; 1 for a new vault.
+          $ref: '#/components/schemas/LogSeq'
+        keyVersion:
+          description: The caller's current identity key version, whose signing key signed it.
+          $ref: '#/components/schemas/IdentityKeyVersion'
+        signature:
+          $ref: '#/components/schemas/SignatureBlob'
+
+    # Envelopes
+    ReceivedEnvelope:
+      type: object
+      description: An envelope the caller received.
+      required: [userKeyVersion, keyEnvelope]
+      properties:
+        userKeyVersion:
+          description: The caller's key version it is sealed to.
+          $ref: '#/components/schemas/IdentityKeyVersion'
+        keyEnvelope:
+          $ref: '#/components/schemas/Blob'
+    VersionEnvelope:
+      type: object
+      description: One version of the vault key sealed to one recipient (`PROTOCOL.md` §6.3).
+      required: [keyVersion, keyEnvelope]
+      properties:
+        keyVersion:
+          $ref: '#/components/schemas/VaultKeyVersion'
+        keyEnvelope:
+          $ref: '#/components/schemas/Blob'
+    MemberEnvelope:
+      type: object
+      required: [userId, userKeyVersion, keyEnvelope]
+      properties:
+        userId:
+          $ref: '#/components/schemas/Uuid'
+        userKeyVersion:
+          $ref: '#/components/schemas/IdentityKeyVersion'
+        keyEnvelope:
+          $ref: '#/components/schemas/Blob'
+    # ----------------------------------------------------------------------------------------
+    # Sections and nodes
+    # ----------------------------------------------------------------------------------------
     SectionHeader:
       type: object
       description: |
         A stored write without its ciphertext. `ciphertextHash` stands in for it: the signed
         message carries that digest (`PROTOCOL.md` §8.2), so the header is enough to check the
         signature and compute `writeHash`.
-      required: [vaultId, nodeId, sectionName, nodeType, homeVaultId, ownerUserId, nodeKey, vaultKeyVersion, dataVersion, deleted, logSeq, logHeadHash, writerUserId, writerKeyVersion, signature, writeHash, changeSeq, writtenAt]
+      required: [vaultId, nodeId, sectionName, vaultKeyVersion, dataVersion, deleted, logSeq, logHeadHash, writerUserId, writerKeyVersion, signature, writeHash, changeSeq, writtenAt]
       properties:
         vaultId:
           $ref: '#/components/schemas/Uuid'
@@ -2869,14 +2084,6 @@ components:
           $ref: '#/components/schemas/Uuid'
         sectionName:
           $ref: '#/components/schemas/SectionName'
-        nodeType:
-          $ref: '#/components/schemas/NodeType'
-        homeVaultId:
-          $ref: '#/components/schemas/Uuid'
-        ownerUserId:
-          $ref: '#/components/schemas/Uuid'
-        nodeKey:
-          $ref: '#/components/schemas/NodeKey'
         vaultKeyVersion:
           $ref: '#/components/schemas/VaultKeyVersion'
         dataVersion:
@@ -2916,19 +2123,19 @@ components:
               $ref: '#/components/schemas/Ciphertext'
     SectionHeaderPage:
       type: object
-      required: [items, removed, throughChangeSeq, lastChangeSeq]
+      required: [items, ended, throughChangeSeq, lastChangeSeq]
       properties:
         items:
           type: array
+          maxItems: 1000
           items:
             $ref: '#/components/schemas/SectionHeader'
-        removed:
+        ended:
           type: array
-          description: |
-            Sections the host removed in this page's range of changes (`PROTOCOL.md` §15). Unsigned:
-            a client only drops them from what it shows and keeps, as when the server hides a section.
+          maxItems: 1000
+          description: Nodes that ended in the vault in this page's range of changes.
           items:
-            $ref: '#/components/schemas/SectionRemoval'
+            $ref: '#/components/schemas/NodeEnd'
         throughChangeSeq:
           description: The last change number this page covers; pass it as the next `afterChange`.
           type: integer
@@ -2939,61 +2146,54 @@ components:
           type: integer
           format: int64
           minimum: 0
-    SectionRemoval:
+    NodeDeletion:
       type: object
-      required: [nodeId, sectionName, changeSeq]
+      description: The signed fields of a `nodeDeletion`.
+      required: [logSeq, logHeadHash, sectionsDigest, writerUserId, writerKeyVersion, signature]
+      properties:
+        logSeq:
+          $ref: '#/components/schemas/LogSeq'
+        logHeadHash:
+          $ref: '#/components/schemas/Key32'
+        sectionsDigest:
+          $ref: '#/components/schemas/Key32'
+        writerUserId:
+          $ref: '#/components/schemas/Uuid'
+        writerKeyVersion:
+          $ref: '#/components/schemas/IdentityKeyVersion'
+        signature:
+          $ref: '#/components/schemas/SignatureBlob'
+    NodeEnd:
+      type: object
+      description: |
+        How a node ended in its vault (`PROTOCOL.md` §8.5). With `deletion` a member signed it, which the
+        client checks. Without, the host removed it: that is the server's word, and a client shows it as
+        removed by the service and unconfirmed.
+      required: [nodeId, changeSeq, endedAt]
       properties:
         nodeId:
           $ref: '#/components/schemas/Uuid'
-        sectionName:
-          $ref: '#/components/schemas/SectionName'
         changeSeq:
           $ref: '#/components/schemas/ChangeSeq'
-    BatchWriteItem:
-      allOf:
-        - $ref: '#/components/schemas/SectionWriteInput'
-        - type: object
-          required: [vaultId, nodeId, sectionName]
-          properties:
-            vaultId:
-              $ref: '#/components/schemas/Uuid'
-            nodeId:
-              $ref: '#/components/schemas/Uuid'
-            sectionName:
-              $ref: '#/components/schemas/SectionName'
-    BatchWriteRequest:
-      type: object
-      required: [items]
-      properties:
-        items:
-          type: array
-          minItems: 1
-          maxItems: 100
-          items:
-            $ref: '#/components/schemas/BatchWriteItem'
-    BatchWriteResponse:
-      type: object
-      required: [items]
-      properties:
-        items:
-          type: array
-          items:
-            $ref: '#/components/schemas/SectionHeader'
+        deletion:
+          $ref: '#/components/schemas/NodeDeletion'
+        endedAt:
+          $ref: '#/components/schemas/Timestamp'
     SectionPage:
       type: object
-      required: [items, removed, throughChangeSeq, lastChangeSeq]
+      required: [items, ended, throughChangeSeq, lastChangeSeq]
       properties:
         items:
           type: array
+          maxItems: 100
           items:
             $ref: '#/components/schemas/SectionWrite'
-        removed:
+        ended:
           type: array
-          description: |
-            Sections the host removed in this page's range of changes (`PROTOCOL.md` §15). Unsigned:
-            a client only drops them from what it shows and keeps, as when the server hides a section.
+          maxItems: 100
+          description: Nodes that ended in the vault in this page's range of changes.
           items:
-            $ref: '#/components/schemas/SectionRemoval'
+            $ref: '#/components/schemas/NodeEnd'
         throughChangeSeq:
           description: The last change number this page covers; pass it as the next `afterChange`.
           type: integer
@@ -3006,11 +2206,9 @@ components:
           minimum: 0
     SectionRef:
       type: object
-      description: A section by its vault, node and name.
-      required: [vaultId, nodeId, sectionName]
+      description: A section by its node and name, in the vault of the path.
+      required: [nodeId, sectionName]
       properties:
-        vaultId:
-          $ref: '#/components/schemas/Uuid'
         nodeId:
           $ref: '#/components/schemas/Uuid'
         sectionName:
@@ -3028,64 +2226,45 @@ components:
             $ref: '#/components/schemas/SectionRef'
     BatchGetSectionHeadersResponse:
       type: object
-      required: [items, missing]
+      required: [items, missing, ended]
       properties:
         items:
           type: array
+          maxItems: 100
           description: The latest write of each section found, in request order.
           items:
             $ref: '#/components/schemas/SectionHeader'
         missing:
           type: array
-          description: The requested sections without a latest write the caller can read, in request order.
+          maxItems: 100
+          description: The requested sections without a latest write, in request order.
           items:
             $ref: '#/components/schemas/SectionRef'
+        ended:
+          type: array
+          maxItems: 100
+          description: The end of each node named in the request that ended in the vault, once.
+          items:
+            $ref: '#/components/schemas/NodeEnd'
     NodeSections:
       allOf:
         - $ref: '#/components/schemas/PageInfo'
         - type: object
-          required: [nodeId, sections]
+          required: [vaultId, nodeId, sections]
           properties:
+            vaultId:
+              $ref: '#/components/schemas/Uuid'
             nodeId:
               $ref: '#/components/schemas/Uuid'
             sections:
               type: array
-              description: This page of the node's sections, by vault and then section name.
+              maxItems: 100
+              description: This page of the node's sections, by section name; empty once the node has ended.
               items:
                 $ref: '#/components/schemas/SectionWrite'
-    BatchGetNodesRequest:
-      type: object
-      required: [nodeIds]
-      properties:
-        nodeIds:
-          type: array
-          minItems: 1
-          maxItems: 100
-          uniqueItems: true
-          items:
-            $ref: '#/components/schemas/Uuid'
-    BatchGetNodesResponse:
-      type: object
-      required: [items, missingNodeIds, unreadNodeIds]
-      properties:
-        items:
-          type: array
-          description: |
-            The nodes with a readable section on this page, in request order; one whose sections
-            did not all fit carries `nextCursor` for `getNode`.
-          items:
-            $ref: '#/components/schemas/NodeSections'
-        missingNodeIds:
-          type: array
-          description: The requested nodes without a readable section, in request order.
-          items:
-            $ref: '#/components/schemas/Uuid'
-        unreadNodeIds:
-          type: array
-          description: The requested nodes this page's budget did not reach, in request order; ask again.
-          items:
-            $ref: '#/components/schemas/Uuid'
-
+            end:
+              description: How the node ended; absent while it exists.
+              $ref: '#/components/schemas/NodeEnd'
     # ----------------------------------------------------------------------------------------
     # Pages
     # ----------------------------------------------------------------------------------------
@@ -3103,6 +2282,7 @@ components:
           properties:
             items:
               type: array
+              maxItems: 100
               items:
                 $ref: '#/components/schemas/Vault'
 
@@ -3118,54 +2298,46 @@ components:
         | --- | --- | --- |
         | `validation_failed` | 400 | Body or parameters break the schema or a rule; see `errors` |
         | `bad_signature` | 400 | A signature does not verify against the signer's key |
-        | `log_rejected` | 400 | A log entry breaks a rule of `PROTOCOL.md` §7; see `detail` |
-        | `unsupported_format` | 400 | Unknown blob format version or crypto suite |
-        | `deprecated_format` | 400 | Format version is read-only now; upgrade the client |
+        | `log_rejected` | 400 | A log entry breaks a rule of `PROTOCOL.md` §7; see `reason` |
         | `unauthenticated` | 401 | No valid host session |
         | `role_required` | 403 | The caller's role is too weak; see `role` for the one needed |
+        | `not_accepted` | 403 | The caller, or the member in `userId`, has not accepted the vault with their current keys |
         | `not_found` | 404 | Missing, or not visible to the caller |
-        | `identity_required` | 404 | The caller, or the user to add, has no identity yet |
-        | `already_exists` | 409 | A resource with this id exists, or the user is already a member |
-        | `version_conflict` | 409 | `dataVersion` moved on; see `currentVersion` |
-        | `stale_head` | 409 | The vault log moved on since the head the write cites; see `currentVersion` |
-        | `vault_key_version_mismatch` | 409 | The vault key rotated; see `currentVersion` |
-        | `log_conflict` | 409 | The log moved on; see `currentVersion` for its head `seq` |
-        | `checkpoint_conflict` | 409 | The checkpoint does not match the stored latest writes; build it again |
-        | `recipients_mismatch` | 409 | A rotation must reseal to exactly the remaining members |
+        | `identity_required` | 404 | The caller, or the user to add, named in `userId`, has no identity yet |
+        | `method_not_allowed` | 405 | The path does not have this method |
+        | `already_exists` | 409 | A vault or node with this id exists, a public signing key is already registered, or the user is already a member |
+        | `vault_changed` | 409 | The vault is not as the request says: its log, key, sections or nodes changed; read again and compare |
         | `credentials_version_conflict` | 409 | Credentials changed on another device; see `currentVersion` |
-        | `identity_version_conflict` | 409 | Keys were replaced on another device; see `currentVersion` |
-        | `identity_in_vaults` | 409 | Delete or leave every accepted vault with other members who are not deleted first |
-        | `pause_held` | 409 | Someone else's write pause holds the vault |
-        | `too_many_invitations` | 409 | The person has too many vaults they have not accepted |
-        | `identity_deleted` | 410 | The caller, or the user the request names, is deleted |
-        | `payload_too_large` | 413 | Body or section larger than the limit |
-        | `rate_limited` | 429 | The host's request guard refused, or a write pause was asked again too soon; see `Retry-After` |
-        | `busy` | 503 | The vault is busy, paused for a checkpoint, or the request ran out of time; see `Retry-After` |
-        | `internal_error` | 500 | Unexpected failure; see `traceId` |
+        | `identity_version_conflict` | 409 | Keys were replaced on another device, or by the user in `userId`; see `currentVersion` |
+        | `identity_in_vaults` | 409 | The caller owns a vault with another member who is not deleted, or has not left one they accepted; see `vaultIds` |
+        | `too_many_vaults` | 409 | The caller has accepted as many vaults as a person may |
+        | `identity_deleted` | 410 | The caller, or the user the request names, then in `userId`, is deleted |
+        | `node_ended` | 410 | The node was deleted or removed from the vault, for good |
+        | `payload_too_large` | 413 | Body larger than the limit |
+        | `unsupported_media_type` | 415 | The body is not JSON |
+        | `rate_limited` | 429 | The host's request guard refused; see `Retry-After` |
+        | `busy` | 503 | The vault is busy, or the request ran out of time; see `Retry-After` |
+        | `internal_error` | 500 | Unexpected failure; the request may have been applied; see `traceId` |
       enum:
         - validation_failed
         - bad_signature
         - log_rejected
-        - unsupported_format
-        - deprecated_format
         - unauthenticated
         - role_required
+        - not_accepted
         - not_found
         - identity_required
+        - method_not_allowed
         - already_exists
-        - version_conflict
-        - stale_head
-        - vault_key_version_mismatch
-        - log_conflict
-        - checkpoint_conflict
-        - recipients_mismatch
+        - vault_changed
         - credentials_version_conflict
         - identity_version_conflict
         - identity_in_vaults
-        - pause_held
-        - too_many_invitations
+        - too_many_vaults
         - identity_deleted
+        - node_ended
         - payload_too_large
+        - unsupported_media_type
         - rate_limited
         - busy
         - internal_error
@@ -3175,11 +2347,15 @@ components:
       properties:
         pointer:
           type: string
-          description: JSON Pointer (RFC 6901) into the request body, or `#/query/<name>` for a query parameter.
-          examples: [/log/role]
+          description: JSON Pointer (RFC 6901) into the request body, `#/query/<name>` for a query parameter, or
+            `#/path/<name>` for a part of the path.
+          examples: [/changes/0/log/role]
         code:
           type: string
-          description: Violated rule, such as `required`, `pattern`, `maxItems`, `format` or `max_members`.
+          description: |
+            Violated rule: `schema` for a value that is missing, null, repeated, of the wrong type or none
+            of those this contract lists; `size`, `pattern`, `format` or `absent` for one that is of the
+            type and still wrong; otherwise the rule named with the operation, such as `max_members`.
         message:
           type: string
           description: Human-readable explanation; not for display logic.
@@ -3192,7 +2368,7 @@ components:
           type: string
           format: uri
           description: '`urn:cloak:problem:<code>`.'
-          examples: [urn:cloak:problem:version_conflict]
+          examples: [urn:cloak:problem:vault_changed]
         title:
           type: string
           description: Short summary; the same for every occurrence of a code.
@@ -3213,20 +2389,49 @@ components:
         traceId:
           type: string
           description: Correlation id for the server logs.
+        reason:
+          description: The rule broken, for `log_rejected`.
+          $ref: '#/components/schemas/LogRejection'
         vaultId:
-          description: The vault a batch request was refused for.
+          description: The vault a change was refused for.
+          $ref: '#/components/schemas/Uuid'
+        change:
+          description: |
+            The index in `changes` of the change that was refused. Absent when none alone is the cause.
+          type: integer
+          format: int32
+          minimum: 0
+        changes:
+          description: |
+            For a rotation refused with `vault_changed`: what was written after its `throughChangeSeq`, the
+            first page of it.
+          $ref: '#/components/schemas/SectionHeaderPage'
+        vaultIds:
+          description: The vaults concerned, for `identity_in_vaults`.
+          type: array
+          maxItems: 10000
+          items:
+            $ref: '#/components/schemas/Uuid'
+        userIds:
+          description: For a rotation refused with `vault_changed`, the members whose envelopes do not fit.
+          type: array
+          maxItems: 1000
+          items:
+            $ref: '#/components/schemas/Uuid'
+        userId:
+          description: |
+            For `identity_required`, `identity_deleted`, `identity_version_conflict` and `not_accepted`,
+            whom it concerns when that is not the caller.
           $ref: '#/components/schemas/Uuid'
         currentVersion:
           type: integer
           format: int64
-          description: |
-            Current version for `version_conflict`, `vault_key_version_mismatch`,
-            `credentials_version_conflict` and `identity_version_conflict`; head `seq` for
-            `log_conflict` and `stale_head`.
+          description: The current version, for `credentials_version_conflict` and `identity_version_conflict`.
         role:
           $ref: '#/components/schemas/Role'
         errors:
           type: array
+          maxItems: 100
           description: Field-level violations for `validation_failed`.
           items:
             $ref: '#/components/schemas/FieldError'

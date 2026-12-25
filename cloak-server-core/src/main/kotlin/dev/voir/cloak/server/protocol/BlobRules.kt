@@ -1,6 +1,5 @@
 package dev.voir.cloak.server.protocol
 
-import dev.voir.cloak.server.error.CloakErrorCode
 import dev.voir.cloak.server.error.CloakException
 import kotlinx.io.bytestring.ByteString
 
@@ -17,9 +16,6 @@ internal object BlobRules {
     /** Format versions accepted on write. */
     val acceptedFormats: List<Int> = listOf(FORMAT_1)
 
-    /** Format versions still readable but refused on write. */
-    val deprecatedFormats: List<Int> = emptyList()
-
     /** Overhead of an encrypted blob: version, 24-byte nonce and 16-byte tag. */
     const val ENCRYPTED_OVERHEAD: Int = 41
 
@@ -32,11 +28,8 @@ internal object BlobRules {
     /** Largest section ciphertext. */
     const val MAX_CIPHERTEXT_BYTES: Int = 1_048_576
 
-    /** Largest identity bundle. */
-    const val MAX_BUNDLE_BYTES: Int = 49_152
-
-    /** Smallest bundle: an encrypted blob of a bundle plaintext without earlier keys. */
-    const val MIN_BUNDLE_BYTES: Int = ENCRYPTED_OVERHEAD + 129
+    /** An identity bundle at key version 1: a format byte and three 32-byte keys, encrypted (`PROTOCOL.md` §5.4). */
+    const val FIRST_BUNDLE_BYTES: Int = ENCRYPTED_OVERHEAD + 1 + 3 * 32
 
     /** Signature blob: version and a 64-byte Ed25519 signature. */
     const val SIGNATURE_BYTES: Int = 65
@@ -84,20 +77,15 @@ internal object BlobRules {
     }
 
     /**
-     * Checks an identity bundle: an encrypted bundle plaintext of 129 + 32·p bytes, at most 48 KiB.
+     * Checks an identity bundle, which holds one encryption key more with every key version
+     * (`PROTOCOL.md` §5.4), so its size follows from the version.
      *
      * @param value Blob to check.
+     * @param keyVersion The identity key version it belongs to.
      * @param pointer JSON Pointer of the value, for the error.
      */
-    fun bundle(value: ByteString, pointer: String) {
-        format(value, pointer)
-        if (value.size < MIN_BUNDLE_BYTES || value.size > MAX_BUNDLE_BYTES || (value.size - MIN_BUNDLE_BYTES) % KEY_BYTES != 0) {
-            throw CloakException.invalid(
-                pointer,
-                "size",
-                "Must be an encrypted key bundle of $MIN_BUNDLE_BYTES + 32·p bytes, at most $MAX_BUNDLE_BYTES.",
-            )
-        }
+    fun bundle(value: ByteString, keyVersion: Int, pointer: String) {
+        exactBlob(value, FIRST_BUNDLE_BYTES + KEY_BYTES * (keyVersion - 1), pointer)
     }
 
     /**
@@ -105,19 +93,13 @@ internal object BlobRules {
      *
      * @param value Blob to check.
      * @param pointer JSON Pointer of the value, for the error.
-     * @throws CloakException `payload_too_large` above 1 MiB, `validation_failed` when not padded.
+     * @throws CloakException `validation_failed` for any other size.
      */
     fun ciphertext(value: ByteString, pointer: String) {
-        if (value.size > MAX_CIPHERTEXT_BYTES) {
-            throw CloakException(
-                CloakErrorCode.PAYLOAD_TOO_LARGE,
-                "Section ciphertext is larger than $MAX_CIPHERTEXT_BYTES bytes.",
-            )
-        }
         format(value, pointer)
         val paddedSize = value.size - ENCRYPTED_OVERHEAD
-        if (value.size < MIN_CIPHERTEXT_BYTES || paddedSize % PADDING_BLOCK != 0) {
-            throw CloakException.invalid(pointer, "size", "Must hold content padded to $PADDING_BLOCK-byte blocks.")
+        if (value.size !in MIN_CIPHERTEXT_BYTES..MAX_CIPHERTEXT_BYTES || paddedSize % PADDING_BLOCK != 0) {
+            throw CloakException.invalid(pointer, "size", "Must hold content padded to $PADDING_BLOCK-byte blocks, at most $MAX_CIPHERTEXT_BYTES bytes in all.")
         }
     }
 
@@ -152,16 +134,8 @@ internal object BlobRules {
     private fun format(value: ByteString, pointer: String) {
         if (value.size == 0) throw CloakException.invalid(pointer, "size", "Must not be empty.")
         val version = value[0].toInt() and 0xFF
-        when (version) {
-            in acceptedFormats -> Unit
-            in deprecatedFormats -> throw CloakException(
-                CloakErrorCode.DEPRECATED_FORMAT,
-                "Blob format $version at $pointer is read-only; upgrade the client.",
-            )
-            else -> throw CloakException(
-                CloakErrorCode.UNSUPPORTED_FORMAT,
-                "Blob format $version at $pointer is not supported.",
-            )
+        if (version !in acceptedFormats) {
+            throw CloakException.invalid(pointer, "blob_format", "Blob format $version is not supported.")
         }
     }
 }

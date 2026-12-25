@@ -1,0 +1,15 @@
+{
+  "enabledPlugins": {
+    "spec-to-code-compliance@trailofbits": true,
+    "sharp-edges@trailofbits": true,
+    "property-based-testing@trailofbits": true
+  },
+  "extraKnownMarketplaces": {
+    "trailofbits": {
+      "source": {
+        "source": "github",
+        "repo": "trailofbits/skills"
+      }
+    }
+  }
+}

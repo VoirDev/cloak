@@ -19,6 +19,12 @@ internal fun assertCloakError(code: CloakErrorCode, block: () -> Unit): CloakExc
     return error
 }
 
+/** Asserts that [block] fails with `validation_failed`, for [rule] on [pointer]. */
+internal fun assertInvalid(rule: String, pointer: String, block: () -> Unit) {
+    val error = assertCloakError(CloakErrorCode.VALIDATION_FAILED, block).fieldErrors.single()
+    assertEquals(rule to pointer, error.code to error.pointer)
+}
+
 /**
  * Runs tasks at once, each on its own thread, released together.
  *

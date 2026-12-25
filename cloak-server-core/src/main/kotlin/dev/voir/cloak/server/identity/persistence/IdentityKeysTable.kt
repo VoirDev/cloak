@@ -32,11 +32,8 @@ internal object IdentityKeysTable : Table("cloak.identity_keys") {
     /** Raw 32-byte Ed25519 public key that verifies the user's entries and writes. */
     val signingPublicKey = binary("signing_public_key").uniqueIndex("uq_identity_keys__signing_public_key")
 
-    /** Raw 32-byte Ed25519 public key that signs only the next key version. */
+    /** Raw 32-byte Ed25519 public key that verifies the next key version, a transfer of a vault and the deletion of the identity. */
     val recoverySigningPublicKey = binary("recovery_signing_public_key")
-
-    /** `keysDigest` of this version: SHA-256 of its fingerprint message. */
-    val keysDigest = binary("keys_digest")
 
     /** `keysDigest` of the previous version; `null` for version 1. */
     val previousKeysDigest = binary("previous_keys_digest").nullable()
@@ -59,7 +56,6 @@ internal object IdentityKeysTable : Table("cloak.identity_keys") {
         check("ck_identity_keys__recovery_signing_public_key_length") {
             SqlCondition("octet_length(recovery_signing_public_key) = 32")
         }
-        check("ck_identity_keys__keys_digest_length") { SqlCondition("octet_length(keys_digest) = 32") }
         check("ck_identity_keys__signature_length") { SqlCondition("octet_length(signature) = 65") }
         check("ck_identity_keys__chain") {
             SqlCondition(

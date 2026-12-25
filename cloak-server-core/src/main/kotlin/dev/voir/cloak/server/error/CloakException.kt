@@ -1,5 +1,7 @@
 package dev.voir.cloak.server.error
 
+import dev.voir.cloak.server.identity.domain.UserId
+import dev.voir.cloak.server.section.domain.SectionHeaderPage
 import dev.voir.cloak.server.vault.domain.Role
 import dev.voir.cloak.server.vault.domain.VaultId
 
@@ -9,42 +11,47 @@ import dev.voir.cloak.server.vault.domain.VaultId
  *
  * Operations throw it inside their transaction, so nothing of the failed request is stored.
  * [detail] never contains secrets or ciphertext.
- *
- * @property code Stable error code.
- * @property detail Explanation of this occurrence.
- * @property currentVersion Current version for `version_conflict`, `vault_key_version_mismatch`,
- *   `credentials_version_conflict` and `identity_version_conflict`; head `seq` for `log_conflict`
- *   and `stale_head`; `null` otherwise.
- * @property fieldErrors Violated rules for `validation_failed`; empty otherwise.
- * @property role Role the caller needs, for `role_required`; `null` otherwise.
- * @property retryAfterSeconds Seconds to wait before retrying, for `busy`, `rate_limited` and
- *   `pause_held`; `null` otherwise.
- * @property vaultId The vault a batch request was refused for; `null` otherwise.
  */
 public class CloakException(
     /** Stable error code. */
     public val code: CloakErrorCode,
     /** Explanation of this occurrence. */
     public val detail: String,
-    /** Current version for the version-conflict codes. */
-    public val currentVersion: Long? = null,
-    /** Violated rules for `validation_failed`. */
+    /** The current version, for `credentials_version_conflict` and `identity_version_conflict`. */
+    public val currentVersion: Int? = null,
+    /** Violated rules, for `validation_failed`. */
     public val fieldErrors: List<FieldError> = emptyList(),
     /** Role the caller needs, for `role_required`. */
     public val role: Role? = null,
-    /** Seconds to wait before retrying, for `busy`, `rate_limited` and `pause_held`. */
+    /** Seconds to wait before retrying, for `busy` and `rate_limited`. */
     public val retryAfterSeconds: Int? = null,
-    /** The vault a batch request was refused for. */
+    /** The vault a change was refused for. */
     public val vaultId: VaultId? = null,
+    /** Index of the refused change; `null` when none alone is the cause. */
+    public val change: Int? = null,
+    /** The log rule broken, by its name in `PROTOCOL.md` §7, for `log_rejected`. */
+    public val reason: String? = null,
+    /** Whom an identity or acceptance refusal concerns, when it is not the caller. */
+    public val userId: UserId? = null,
+    /** The members whose envelopes do not fit, for a rotation refused with `vault_changed`. */
+    public val userIds: List<UserId> = emptyList(),
+    /** The vaults concerned, for `identity_in_vaults`. */
+    public val vaultIds: List<VaultId> = emptyList(),
+    /** What was written since the checkpoint of a rotation refused with `vault_changed`, its first page. */
+    public val changes: SectionHeaderPage? = null,
 ) : RuntimeException("${code.code}: $detail") {
     /**
-     * Returns this refusal naming the vault of a batch request it came from.
+     * Returns this refusal naming the change of a request it came from.
      *
-     * @param vault The vault.
-     * @return The same refusal with [vaultId] set.
+     * @param index The change's index.
+     * @param vault The change's vault.
+     * @return The same refusal with [change] and [vaultId] set.
      */
-    internal fun forVault(vault: VaultId): CloakException =
-        CloakException(code, detail, currentVersion, fieldErrors, role, retryAfterSeconds, vault)
+    internal fun forChange(index: Int, vault: VaultId): CloakException =
+        CloakException(
+            code, detail, currentVersion, fieldErrors, role, retryAfterSeconds, vaultId ?: vault, change ?: index, reason, userId, userIds, vaultIds,
+            changes,
+        ).also { it.stackTrace = stackTrace }
 
     /** Factories for the failures several operations share. */
     internal companion object {
@@ -83,25 +90,72 @@ public class CloakException(
             CloakException(CloakErrorCode.NOT_FOUND, "The $what does not exist or is not visible to you.")
 
         /**
+         * A vault that moved on since the client read it.
+         *
+         * @param detail What changed.
+         * @return A `vault_changed` exception.
+         */
+        fun vaultChanged(detail: String): CloakException = CloakException(CloakErrorCode.VAULT_CHANGED, "$detail Read the vault again.")
+
+        /**
+         * A vault without a standing acceptance of the caller, or of a member the request names.
+         *
+         * @param userId The member, when it is not the caller.
+         * @return A `not_accepted` exception.
+         */
+        fun notAccepted(userId: UserId? = null): CloakException =
+            CloakException(
+                CloakErrorCode.NOT_ACCEPTED,
+                if (userId == null) "Accept the vault with your current keys first." else "The member has not accepted the vault with their current keys.",
+                userId = userId,
+            )
+
+        /** A node that was deleted or removed, for good. */
+        fun nodeEnded(): CloakException = CloakException(CloakErrorCode.NODE_ENDED, "The node was deleted or removed from the vault.")
+
+        /**
          * The caller, or a user the request names, has no identity.
          *
-         * @param who Whose identity is missing, for the detail.
+         * @param userId The user, when it is not the caller.
          * @return An `identity_required` exception.
          */
-        fun identityRequired(who: String = "You"): CloakException =
-            CloakException(CloakErrorCode.IDENTITY_REQUIRED, "$who must register an identity first.")
+        fun identityRequired(userId: UserId? = null): CloakException =
+            CloakException(
+                CloakErrorCode.IDENTITY_REQUIRED,
+                "${if (userId == null) "You" else "The user"} must register an identity first.",
+                userId = userId,
+            )
 
         /**
          * The caller, or a user the request names, is deleted.
          *
-         * @param who Who is deleted, for the detail.
+         * @param userId The user, when it is not the caller.
          * @return An `identity_deleted` exception.
          */
-        fun identityDeleted(who: String = "Your identity"): CloakException =
-            CloakException(CloakErrorCode.IDENTITY_DELETED, "$who was deleted.")
+        fun identityDeleted(userId: UserId? = null): CloakException =
+            CloakException(
+                CloakErrorCode.IDENTITY_DELETED,
+                "${if (userId == null) "Your" else "The user's"} identity was deleted.",
+                userId = userId,
+            )
 
         /**
-         * The database could not finish the request in time.
+         * A request names a key version that is not the user's current one (`PROTOCOL.md` §13).
+         *
+         * @param currentVersion The current version.
+         * @param userId The user, when it is not the caller.
+         * @return An `identity_version_conflict` exception.
+         */
+        fun keysReplaced(currentVersion: Int, userId: UserId? = null): CloakException =
+            CloakException(
+                CloakErrorCode.IDENTITY_VERSION_CONFLICT,
+                if (userId == null) "Your keys were replaced on another device." else "The user replaced their keys; use the newest ones.",
+                currentVersion = currentVersion,
+                userId = userId,
+            )
+
+        /**
+         * The request could not be finished in time.
          *
          * @param retryAfterSeconds Seconds to wait before retrying.
          * @return A `busy` exception.
@@ -112,29 +166,5 @@ public class CloakException(
                 "The vault is busy or the request ran out of time; nothing was applied. Retry later.",
                 retryAfterSeconds = retryAfterSeconds,
             )
-
-        /**
-         * Section writes to a vault are paused for a checkpoint (`PROTOCOL.md` §7.5).
-         *
-         * @param retryAfterSeconds Seconds to wait before writing again: until the pause ends, or
-         *   less, since a pause usually ends as soon as its holder's request is applied.
-         * @return A `busy` exception.
-         */
-        fun paused(retryAfterSeconds: Int): CloakException =
-            CloakException(
-                CloakErrorCode.BUSY,
-                "Writes to the vault are paused for a checkpoint; nothing was applied. Retry when it ends.",
-                retryAfterSeconds = retryAfterSeconds,
-            )
-
-        /**
-         * The caller asked too often.
-         *
-         * @param detail What was asked too often.
-         * @param retryAfterSeconds Seconds to wait before asking again.
-         * @return A `rate_limited` exception.
-         */
-        fun rateLimited(detail: String, retryAfterSeconds: Int): CloakException =
-            CloakException(CloakErrorCode.RATE_LIMITED, detail, retryAfterSeconds = retryAfterSeconds)
     }
 }

@@ -1,11 +1,73 @@
 # Changelog
 
-Every release of Cloak, newest first, in the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
-format. Changes collect under **Unreleased**; a release branch renames that heading to its version,
-and the section becomes the notes of its GitHub Release. Versions follow
-[docs/development.md](docs/development.md#versioning).
+Every release of Cloak, newest first, in the [Keep a
+Changelog](https://keepachangelog.com/en/1.1.0/) format. Changes collect under **Unreleased**; a
+release branch renames that heading to its version, and the section becomes the notes of its GitHub
+Release. Versions follow [docs/development.md](docs/development.md#versioning).
 
 ## Unreleased
+
+Protocol v1, its test vectors, the HTTP API, the public Kotlin and TypeScript APIs and the `V1`
+migration change in place. Data written by earlier versions is not readable by this one: start from
+an empty `cloak` schema and clear every device's local state.
+
+### Changed
+
+- **A record lives in one vault**, under an id the application chooses. To share one, the
+  application creates it in a shared vault. A deletion carries a signature of its own.
+- **Vaults are `personal` or `shared`** for good. A personal vault never has a second member.
+- **One request changes one vault**, whole or not at all: `POST /vaults/{vaultId}/changes` for
+  members, rotations, records and acceptances alike. What touches several vaults goes vault by
+  vault; `session.unfinished()` and `settle()` tell and finish what is left.
+- **Losing access** is one signed entry that ends it at once, for leaving and removing alike. The
+  vault's key follows, from the next admin's client if need be.
+- **An invitation** has no date. It ends when it is answered or taken back, or when the person
+  replaces their keys.
+- **Replacing keys** is one request and then a step in each vault. Every device starts anew, and
+  every shared vault waits until the user has seen its members and accepts it again.
+- Handing a vault over is one step. It and deleting the account need the recovery code.
+- A save or deletion says what it is `basedOn` and throws `CloakConflictError` when someone changed
+  it since. `readVault` also returns the records that `ended`.
+- **Two more beans are required**: a `CloakRequestGuard`, which limits requests and changes per
+  person, and `CloakOtherSessions`, which ends a user's other sign-ins after a key replacement.
+- `cloak.statement-timeout` and `cloak.request-timeout` replace the settings under `cloak.database`.
+  Limits are constants, listed in [docs/backend.md](docs/backend.md#limits).
+- The host APIs name a record by its vault and id and count only accepted vaults. `identity.erase`
+  erases the user alone and returns the vaults they own; `vaults.erase` erases one vault.
+- `@voirdev/cloak-crypto` exports what a client needs and no low-level functions.
+- A `CloakStorage` has a `lock`, which keeps tabs and processes from overwriting each other's
+  records.
+
+### Added
+
+- `session.history` lists who did what in a vault.
+- Every error and refused section of the client has a `kind` that says what the application does
+  with it. `CloakInputError` is thrown for a call the application made wrongly.
+- `cloak.changes` counts applied changes by kind, and `cloak.refusals` also what is refused before
+  its operation.
+
+### Fixed
+
+- **Signatures were checked by whatever Ed25519 provider the host put first**, which may accept what
+  others refuse. The server names the JDK's own.
+- The starter refuses to start when a path prefix of the host moves its endpoints from under
+  `/cloak/v1`, or when they are served without its guard or its strict JSON.
+- An unknown path or method below `/cloak/v1`, a body that is not JSON and an `Accept` for another
+  type get a Cloak problem or JSON instead of the host's error page, and a host's own exception
+  advice no longer replaces Cloak's problems.
+- A form or multipart body is never parsed below `/cloak/v1`, and a query that cannot be read
+  answers `400 validation_failed`. The log of an unexpected failure holds types and stack traces, no
+  messages.
+- A write with content whose `ciphertextHash` is zero bytes, which is how an absent one is encoded,
+  is refused in every implementation.
+- An explicit `null`, a repeated item in a list of distinct ones and a number for an enum value are
+  refused instead of read as something else.
+- The migration lies outside `db/migration`, which a host's own Flyway scans by default, and an
+  application without a `DataSource` does not start instead of running without Cloak.
+- Every transaction runs at `READ COMMITTED` whatever the `DataSource` defaults to, and a
+  serialization failure or an unreachable database answers `busy`.
+
+## 0.0.5
 
 Protocol v1, its test vectors, the HTTP API and the public Kotlin and TypeScript APIs change in
 place, so data written by earlier versions is not readable by this one.
@@ -49,8 +111,8 @@ place, so data written by earlier versions is not readable by this one.
 ### Added
 
 - **Signed acceptance** (§9): accepting a vault or an inviter is a statement the user signs, the
-  server keeps and returns with the vault's view. Only vaults the user accepted vouch for the keys of
-  the people in them; anyone else is added only with a confirmed fingerprint.
+  server keeps and returns with the vault's view. Only vaults the user accepted vouch for the keys
+  of the people in them; anyone else is added only with a confirmed fingerprint.
 - `prepareRegistration` and `prepareKeyReplacement` in `@voirdev/cloak-client`, returning the codes
   and a `complete()` step; `KeyReplacementResult.unrecognizedAcceptances`.
 - `CloakStorage.keys`, which local state uses to move every record to a new key.
@@ -72,7 +134,8 @@ place, so data written by earlier versions is not readable by this one.
 - Read nodes through `readNode`, which follows the new cursors; a host calling `nodes.get` or
   `POST /nodes/batch-get` directly follows `nextCursor` and asks again for `unreadNodeIds`.
 - A `CloakStorage` of the app's own implements `keys(prefix)`.
-- Show `unrecognizedAcceptances` after a key replacement, and let the user accept those vaults again.
+- Show `unrecognizedAcceptances` after a key replacement, and let the user accept those vaults
+  again.
 - Hosts on PostgreSQL drop the `cloak` schema of earlier versions: its data cannot be read.
 
 ## 0.0.4

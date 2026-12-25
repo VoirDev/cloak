@@ -1,6 +1,6 @@
 /**
- * Where a client keeps what it must remember between sessions: the fingerprints it pinned, the
- * highest section versions it has seen and, when the app opts in, the device's secret key.
+ * Where a client keeps what it must remember between sessions (`PROTOCOL.md` §15): the keys it
+ * pinned, the logs and sections it verified and, when the app opts in, the device's secret key.
  *
  * It is a plain store of bytes by key; the client owns every key and value format. Records other
  * than the secret key are encrypted and bound to their key, so the store needs no trust beyond
@@ -43,9 +43,8 @@ export interface CloakStorage {
   deletePrefix(prefix: string): Promise<void>;
 
   /**
-   * Lists the keys of every value whose key starts with a prefix, in any order. The client lists
-   * a user's records once after a key replacement, to seal them all under the new key; the
-   * prefix always ends in `/`.
+   * Lists the keys of every value whose key starts with a prefix, in any order. A key left out is a
+   * record the client does not find again; the prefix always ends in `/`.
    *
    * @param prefix Key prefix, ending in `/`.
    * @returns The keys.
@@ -53,20 +52,17 @@ export interface CloakStorage {
   keys(prefix: string): Promise<string[]>;
 
   /**
-   * Replaces a value with one computed from it, atomically: no other write to the key lands in
-   * between, even from another tab or process sharing the store. Optional; without it the
-   * client reads and writes separately, and two writers at once may keep the older of two
-   * versions, which weakens rollback checks but never fails a valid read.
+   * Runs [work] while nobody else holds the lock of [name], in any tab or process that shares the
+   * store, and releases it when the work ends, fails, or its tab or process dies. The client takes
+   * it for a moment whenever it changes records, so no session overwrites what another has seen; it
+   * never asks for a lock inside the work of another. A queue in memory is enough when one process
+   * uses the store; a file shared between processes needs a file lock.
    *
-   * @param key Record key.
-   * @param change Synchronous function of the current value, or `undefined` when there is none;
-   *   returns the new value, or `undefined` to leave the record as it is. An exception aborts
-   *   the update and rejects the returned promise.
+   * @param name Name of the lock.
+   * @param work What to do under it.
+   * @returns What the work returns.
    */
-  update?(
-    key: string,
-    change: (current: Uint8Array | undefined) => Uint8Array | undefined,
-  ): Promise<void>;
+  lock<T>(name: string, work: () => Promise<T>): Promise<T>;
 }
 
 /**
@@ -92,14 +88,25 @@ export function createMemoryStorage(): CloakStorage {
       return Promise.resolve();
     },
     keys: (prefix) => Promise.resolve([...records.keys()].filter((key) => key.startsWith(prefix))),
-    update: (key, change) => {
-      try {
-        const next = change(records.get(key)?.slice());
-        if (next !== undefined) records.set(key, next.slice());
-        return Promise.resolve();
-      } catch (error: unknown) {
-        return Promise.reject(error instanceof Error ? error : new Error(String(error)));
-      }
-    },
+    lock: createLockQueue(),
+  };
+}
+
+/** Locks for sessions of one process: work under one name runs in the order it was asked for. */
+function createLockQueue(): CloakStorage['lock'] {
+  const last = new Map<string, Promise<unknown>>();
+  return <T>(name: string, work: () => Promise<T>): Promise<T> => {
+    const previous = last.get(name) ?? Promise.resolve();
+    const running = previous.then(work);
+    // The next one waits for this one's end, whichever way it ends.
+    const ended = running.then(
+      () => undefined,
+      () => undefined,
+    );
+    last.set(name, ended);
+    void ended.then(() => {
+      if (last.get(name) === ended) last.delete(name);
+    });
+    return running;
   };
 }

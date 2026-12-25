@@ -3,8 +3,9 @@ name: Verify
 # Pull requests into main run `ci/verify`, the one command that decides whether the repository is safe
 # to merge, and runs the same on a laptop: the protocol's vectors, the Gradle build and tests, the
 # TypeScript checks, the client's end-to-end suites against the Kotlin server, and that every
-# package still publishes. A release pull request (release/vX.Y.Z) then builds the release once,
-# exercises it and keeps it for Publish Release (ci/release/build-artifacts). docs/development.md#releases.
+# package still publishes. A release pull request (release/vX.Y.Z) then builds the release once and
+# keeps it for Publish Release (ci/release/build-artifacts), and exercises a copy of it in consumers
+# (ci/release/exercise-artifacts). docs/development.md#releases.
 #
 # `[skip verify]` in the pull-request body skips verification, which GitHub counts as a pass, so it
 # counts only when the pull request's author is an owner, member or collaborator of the repository;
@@ -144,7 +145,7 @@ jobs:
 
       # Passed through the environment: a branch name is author-controlled text, never script. The
       # revision is the release branch's commit, whose tree Publish Release confirms is the merged one.
-      - name: Build and exercise release artifacts
+      - name: Build release artifacts
         env:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           REVISION: ${{ github.event.pull_request.head.sha }}
@@ -168,3 +169,55 @@ jobs:
           name: release-test-reports
           path: '**/build/reports/tests/'
           retention-days: 7
+
+  exercise-artifacts:
+    name: Exercise release artifacts
+    # Runs, and is skipped, with the job it needs.
+    needs: release-artifacts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # To download the artifact.
+      actions: read
+    env:
+      GRADLE_ARGS: --no-daemon
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Gradle runs on JDK 25 and compiles the consumer with the Java 21 toolchain.
+      - name: Set up JDKs
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: corretto
+          java-version: |
+            21
+            25
+
+      - name: Point Gradle at the Java 21 toolchain
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.gradle
+          echo 'org.gradle.java.installations.fromEnv=JAVA_HOME_21_X64' >> ~/.gradle/gradle.properties
+
+      # This job runs dependencies nothing pins, so no later run takes a cache from it.
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: cloak-ts/.nvmrc
+
+      - name: Download the kept release artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name release-artifacts --dir release-artifacts
+
+      - name: Resolve and run the release artifacts in consumers
+        run: ./ci/release/exercise-artifacts release-artifacts

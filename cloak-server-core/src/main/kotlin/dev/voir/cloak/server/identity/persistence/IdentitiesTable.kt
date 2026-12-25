@@ -64,7 +64,6 @@ internal object IdentitiesTable : Table("cloak.identities") {
         check("ck_identities__kdf_salt_length") { SqlCondition("octet_length(kdf_salt) = 16") }
         check("ck_identities__kdf_memory_kib") { SqlCondition("kdf_memory_kib between 65536 and 1048576") }
         check("ck_identities__kdf_iterations") { SqlCondition("kdf_iterations between 2 and 10") }
-        check("ck_identities__updated_after_created") { SqlCondition("updated_at >= created_at") }
         check("ck_identities__deleted") {
             SqlCondition(
                 "(deleted_at is null and host_user_id is not null and kdf_salt is not null and kdf_memory_kib is not null " +

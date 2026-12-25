@@ -1,10 +1,15 @@
 package dev.voir.cloak.server.section.persistence
 
 import dev.voir.cloak.server.identity.persistence.IdentityKeysTable
+import dev.voir.cloak.server.node.domain.NodeId
 import dev.voir.cloak.server.persistence.SqlCondition
+import dev.voir.cloak.server.section.domain.SectionName
+import dev.voir.cloak.server.section.domain.SectionRef
+import dev.voir.cloak.server.vault.domain.VaultId
 import dev.voir.cloak.server.vault.persistence.VaultKeysTable
 import dev.voir.cloak.server.vault.persistence.VaultsTable
 import org.jetbrains.exposed.v1.core.ReferenceOption
+import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.greaterEq
 import org.jetbrains.exposed.v1.datetime.timestamp
@@ -28,18 +33,6 @@ internal object SectionsTable : Table("cloak.sections") {
 
     /** Section name. */
     val sectionName = varchar("section_name", 64)
-
-    /** App-defined node type, as the write signs it. */
-    val nodeType = varchar("node_type", 64)
-
-    /** The node's home vault, signed with every write (`PROTOCOL.md` §8.1). */
-    val homeVaultId = uuid("home_vault_id")
-
-    /** The node's owner, signed with every write. */
-    val ownerUserId = uuid("owner_user_id")
-
-    /** The node's key, signed with every write. */
-    val nodeKey = varchar("node_key", 255)
 
     /** Vault key version that encrypts the content. */
     val vaultKeyVersion = integer("vault_key_version")
@@ -102,11 +95,9 @@ internal object SectionsTable : Table("cloak.sections") {
             name = "fk_sections__writer_user_id_writer_key_version__identity_keys",
         )
         uniqueIndex("uq_sections__vault_id_change_seq", vaultId, changeSeq)
-        // A node's sections in the order a node read pages them.
-        index("ix_sections__node_id_vault_id_section_name", false, nodeId, vaultId, sectionName)
+        index("ix_sections__vault_id_vault_key_version", false, vaultId, vaultKeyVersion)
         index("ix_sections__writer_user_id_writer_key_version", false, writerUserId, writerKeyVersion)
         check("ck_sections__section_name_format") { SqlCondition("section_name ~ '^[a-z][a-z0-9_]{0,63}$'") }
-        check("ck_sections__node_type_format") { SqlCondition("node_type ~ '^[a-z][a-z0-9_.-]{0,63}$'") }
         check("ck_sections__log_head_hash_length") { SqlCondition("octet_length(log_head_hash) = 32") }
         check("ck_sections__previous_write_hash") {
             SqlCondition(
@@ -114,20 +105,28 @@ internal object SectionsTable : Table("cloak.sections") {
                     "(data_version > 1 and previous_write_hash is not null and octet_length(previous_write_hash) = 32)",
             )
         }
-        check("ck_sections__deleted_has_no_ciphertext") { SqlCondition("deleted = (ciphertext is null)") }
+        check("ck_sections__content") {
+            SqlCondition(
+                "(deleted and ciphertext is null and ciphertext_hash is null) or " +
+                    "(not deleted and ciphertext is not null and ciphertext_hash is not null)",
+            )
+        }
         check("ck_sections__ciphertext_size") {
             SqlCondition(
                 "ciphertext is null or (octet_length(ciphertext) between 297 and 1048576 and " +
                     "(octet_length(ciphertext) - 41) % 256 = 0)",
             )
         }
-        check("ck_sections__ciphertext_hash") {
-            SqlCondition(
-                "(ciphertext is null and ciphertext_hash is null) or " +
-                    "(ciphertext is not null and ciphertext_hash is not null and octet_length(ciphertext_hash) = 32)",
-            )
-        }
+        check("ck_sections__ciphertext_hash_length") { SqlCondition("octet_length(ciphertext_hash) = 32") }
         check("ck_sections__signature_length") { SqlCondition("octet_length(signature) = 65") }
         check("ck_sections__write_hash_length") { SqlCondition("octet_length(write_hash) = 32") }
     }
+
+    /**
+     * The section a row is about.
+     *
+     * @param row A row with the three key columns.
+     * @return Its reference.
+     */
+    fun refOf(row: ResultRow): SectionRef = SectionRef(VaultId(row[vaultId]), NodeId(row[nodeId]), SectionName(row[sectionName]))
 }

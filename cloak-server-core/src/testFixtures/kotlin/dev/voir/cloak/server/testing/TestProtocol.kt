@@ -1,24 +1,25 @@
 package dev.voir.cloak.server.testing
 
-import dev.voir.cloak.server.identity.domain.DeleteIdentityCommand
+import dev.voir.cloak.server.changes.domain.CloakChange
 import dev.voir.cloak.server.identity.domain.KdfParams
 import dev.voir.cloak.server.identity.domain.PublicKeys
 import dev.voir.cloak.server.identity.domain.UpdateCredentialsCommand
-import dev.voir.cloak.server.protocol.LogFields
+import dev.voir.cloak.server.node.domain.NodeAddress
+import dev.voir.cloak.server.node.domain.NodeId
 import dev.voir.cloak.server.protocol.Merkle
 import dev.voir.cloak.server.protocol.Messages
+import dev.voir.cloak.server.protocol.NodeDeletionFields
 import dev.voir.cloak.server.protocol.SectionWriteFields
+import dev.voir.cloak.server.protocol.log.LogFields
 import dev.voir.cloak.server.protocol.sha256
-import dev.voir.cloak.server.section.domain.NodeId
-import dev.voir.cloak.server.section.domain.NodeOrigin
-import dev.voir.cloak.server.section.domain.NodeType
-import dev.voir.cloak.server.section.domain.SectionRef
 import dev.voir.cloak.server.section.domain.SectionWriteInput
+import dev.voir.cloak.server.section.domain.SeenSection
 import dev.voir.cloak.server.vault.domain.CheckpointLeaf
 import dev.voir.cloak.server.vault.domain.LogEntryInput
 import dev.voir.cloak.server.vault.domain.LogEntryKind
 import dev.voir.cloak.server.vault.domain.Role
 import dev.voir.cloak.server.vault.domain.VaultId
+import dev.voir.cloak.server.vault.domain.VaultKind
 import kotlinx.io.bytestring.ByteString
 
 /**
@@ -63,11 +64,7 @@ public object TestProtocol {
      * @param keyVersion Vault key version after the entry.
      * @param keyCommitment Commitment of a new key version.
      * @param checkpoint Checkpoint.
-     * @param requestEnd Whether the entry ends its request.
-     * @param nodeId Node a node entry names.
-     * @param homeVaultId Home vault of the node `node_shared` shares.
-     * @param nodeKey Key of the node `node_created` creates or `node_shared` shares.
-     * @param sections Names a node entry covers.
+     * @param vaultKind Kind of the vault `vault_created` makes.
      * @return The entry and its `entryHash`.
      */
     public fun logEntry(
@@ -81,17 +78,14 @@ public object TestProtocol {
         keyVersion: Int,
         keyCommitment: ByteString? = null,
         checkpoint: ByteString? = null,
-        requestEnd: Boolean = true,
-        nodeId: NodeId? = null,
-        homeVaultId: VaultId? = null,
-        nodeKey: String? = null,
-        sections: String? = null,
+        vaultKind: VaultKind? = null,
     ): Pair<LogEntryInput, ByteString> {
         val fields = LogFields(
             vaultId = vaultId,
             seq = seq,
             previousHash = previousHash,
             kind = kind,
+            vaultKind = vaultKind,
             subjectUserId = subject?.userId,
             role = role,
             keyVersion = keyVersion,
@@ -99,82 +93,88 @@ public object TestProtocol {
             subjectKeyVersion = subject?.keyVersion,
             keyCommitment = keyCommitment,
             checkpoint = checkpoint,
-            requestEnd = requestEnd,
             authorUserId = author.id,
             authorKeyVersion = author.keys.keyVersion,
-            nodeId = nodeId,
-            homeVaultId = homeVaultId,
-            nodeKey = nodeKey.orEmpty(),
-            sections = sections.orEmpty(),
         )
         val message = Messages.logEntry(fields)
         val input = LogEntryInput(
-            seq, kind, fields.subjectUserId, role, keyVersion, fields.subjectKeys, fields.subjectKeyVersion,
-            keyCommitment, checkpoint, requestEnd, fields.authorKeyVersion, author.sign(message),
-            nodeId, homeVaultId, nodeKey, sections,
+            seq = seq,
+            kind = kind,
+            subjectUserId = fields.subjectUserId,
+            role = role,
+            keyVersion = keyVersion,
+            subjectKeys = fields.subjectKeys,
+            subjectKeyVersion = fields.subjectKeyVersion,
+            keyCommitment = keyCommitment,
+            checkpoint = checkpoint,
+            authorKeyVersion = fields.authorKeyVersion,
+            signature = author.sign(message),
+            vaultKind = vaultKind,
+            confirmationSignature = if (kind.needsConfirmation) author.confirmEntry(fields) else null,
         )
         return input to sha256(message)
     }
 
     /**
-     * Signs a section write as [writer].
+     * Signs one section write as [writer].
      *
      * @param writer Signer.
-     * @param section The section.
-     * @param nodeType App-defined type.
-     * @param vaultKeyVersion Vault key version.
-     * @param dataVersion Version the write creates.
-     * @param logSeq Cited head.
-     * @param logHeadHash Hash of the cited head.
-     * @param previousWriteHash Hash of the latest write; `null` for the first.
-     * @param ciphertext Content; `null` for a deletion.
-     * @param origin The node's owner, home and key; its id must be the section's node.
+     * @param vaultId The vault.
+     * @param input The fields; its signature is replaced.
      * @return The signed write and its `writeHash`.
      */
-    public fun sectionWrite(
-        writer: TestClient,
-        section: SectionRef,
-        nodeType: NodeType,
-        vaultKeyVersion: Int,
-        dataVersion: Long,
-        logSeq: Long,
-        logHeadHash: ByteString,
-        previousWriteHash: ByteString?,
-        ciphertext: ByteString?,
-        origin: NodeOrigin,
-    ): Pair<SectionWriteInput, ByteString> {
-        val fields = SectionWriteFields(
-            section.vaultId, section.nodeId, nodeType, origin, section.sectionName, vaultKeyVersion, dataVersion,
-            ciphertext == null, logSeq, logHeadHash, previousWriteHash, writer.id, writer.keys.keyVersion, ciphertext?.let(::sha256),
+    public fun sectionWrite(writer: TestClient, vaultId: VaultId, input: SectionWriteInput): Pair<SectionWriteInput, ByteString> {
+        val message = Messages.sectionWrite(
+            SectionWriteFields(
+                vaultId = vaultId,
+                nodeId = input.nodeId,
+                sectionName = input.sectionName,
+                vaultKeyVersion = input.vaultKeyVersion,
+                dataVersion = input.dataVersion,
+                deleted = input.deleted,
+                logSeq = input.logSeq,
+                logHeadHash = input.logHeadHash,
+                previousWriteHash = input.previousWriteHash,
+                writerUserId = writer.id,
+                writerKeyVersion = input.writerKeyVersion,
+                ciphertextHash = input.ciphertext?.let(::sha256),
+            ),
         )
-        val message = Messages.sectionWrite(fields)
-        val input = SectionWriteInput(
-            nodeType, vaultKeyVersion, dataVersion, ciphertext == null, logSeq, logHeadHash, previousWriteHash,
-            writer.keys.keyVersion, ciphertext, writer.sign(message),
-            origin.homeVaultId, origin.ownerUserId, origin.nodeKey.value,
-        )
-        return input to sha256(message)
+        return input.copy(signature = writer.sign(message)) to sha256(message)
     }
 
     /**
-     * Signs a credentials change from [expected] (`PROTOCOL.md` §5.4): the statement names
+     * Signs the deletion of a node as [writer] (`PROTOCOL.md` §8.5).
+     *
+     * @param writer Signer.
+     * @param vaultId The vault.
+     * @param nodeId The node.
+     * @param sections Its live sections by name.
+     * @param logSeq The head cited.
+     * @param logHeadHash `entryHash` of that head.
+     * @return The change.
+     */
+    public fun nodeDeletion(
+        writer: TestClient,
+        vaultId: VaultId,
+        nodeId: NodeId,
+        sections: List<SeenSection>,
+        logSeq: Long,
+        logHeadHash: ByteString,
+    ): CloakChange.DeleteNode {
+        val fields = NodeDeletionFields(logSeq, logHeadHash, Messages.sectionsDigest(sections), writer.id, writer.keys.keyVersion)
+        val signature = writer.sign(Messages.nodeDeletion(NodeAddress(vaultId, nodeId), fields))
+        return CloakChange.DeleteNode(nodeId, sections, logSeq, logHeadHash, writer.keys.keyVersion, signature)
+    }
+
+    /**
+     * Signs a credentials change from [expected] (`PROTOCOL.md` §5.5): the statement names
      * version `expected + 1` and is signed by [user]'s current keys.
      *
      * @return The command.
      */
     public fun credentialsChange(user: TestClient, expected: Int, kdf: KdfParams, privateKeyBundle: ByteString): UpdateCredentialsCommand {
         val statement = Messages.credentials(user.id, user.keys.keyVersion, expected + 1, privateKeyBundle, kdf)
-        return UpdateCredentialsCommand(expected, kdf, privateKeyBundle, user.sign(statement))
-    }
-
-    /**
-     * Signs [user]'s identity deletion (`PROTOCOL.md` §5.7) at [credentialsVersion], valid until
-     * [notAfter] in Unix seconds.
-     *
-     * @return The command.
-     */
-    public fun identityDeletion(user: TestClient, credentialsVersion: Int, notAfter: Long): DeleteIdentityCommand {
-        val statement = Messages.identityDeletion(user.id, user.keys.keyVersion, credentialsVersion, notAfter)
-        return DeleteIdentityCommand(credentialsVersion, notAfter, user.sign(statement))
+        return UpdateCredentialsCommand(user.keys.keyVersion, expected, kdf, privateKeyBundle, user.sign(statement))
     }
 }

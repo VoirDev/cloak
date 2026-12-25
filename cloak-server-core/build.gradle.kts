@@ -28,6 +28,9 @@ kotlin {
 }
 
 tasks.test {
-    // Shared protocol test vectors, read by the protocol tests.
-    systemProperty("cloak.vectors", layout.projectDirectory.dir("../cloak-protocol/test-vectors/v1").asFile.path)
+    // Shared protocol test vectors, read by the protocol tests. The files are an input, so changed
+    // vectors run the tests again; their place on this machine is not.
+    val vectors = layout.projectDirectory.dir("../cloak-protocol/test-vectors/v1")
+    inputs.dir(vectors).withPropertyName("vectors").withPathSensitivity(PathSensitivity.RELATIVE)
+    jvmArgumentProviders += CommandLineArgumentProvider { listOf("-Dcloak.vectors=${vectors.asFile.path}") }
 }

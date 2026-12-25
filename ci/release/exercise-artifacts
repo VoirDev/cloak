@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Exercise release artifacts: on a release pull request, after Build release artifacts kept what it
+# built, uses a downloaded copy as an application would:
+#
+#   1. a consumer build (ci/release/consumer) that resolves the Maven artifacts from the kept
+#      repository alone and runs them; and
+#   2. the npm tarballs installed into a consumer and used (exercise-npm).
+#
+# Both resolve dependencies nothing pins and run them. That is why this is a job of its own: it cannot
+# change what Publish Release uploads, and Publish Release accepts only a Verify run where it passed.
+#
+#   ci/release/exercise-artifacts <kept-directory>
+#
+# Environment:
+#   GRADLE_ARGS  extra arguments to Gradle, such as --no-daemon (default none)
+set -euo pipefail
+source "$(dirname "$0")/common.sh"
+
+if [ "$#" -ne 1 ]; then
+  echo "Usage: $0 <kept-directory>" >&2
+  exit 2
+fi
+kept="$(cd "$1" && pwd)"
+cd "$(dirname "$0")/../.."
+version="$(read_version "$kept/VERSION")"
+read -r -a gradle_args <<<"${GRADLE_ARGS:-}"
+
+echo "==> Resolve and run the Maven artifacts in a consumer"
+./gradlew --project-dir ci/release/consumer run \
+  -PstagedRepository="$kept/maven" -PreleaseVersion="$version" ${gradle_args[@]+"${gradle_args[@]}"}
+
+ci/release/exercise-npm "$kept/npm" "$version"
+echo "Release $version works in both consumers."

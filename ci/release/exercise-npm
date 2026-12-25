@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Installs the packed npm tarballs into a consumer, from the tarballs alone, and uses them: a user id
+# derives as the protocol's vectors say and a client is created.
+#
+#   ci/release/exercise-npm <directory-of-tarballs> <version>
+#
+# The consumer resolves the packages' own dependencies as an application would, without a lockfile, so
+# on a release this runs in another job than the one that builds what is published. Needs Node.js and
+# npm; reads no environment variables.
+set -euo pipefail
+source "$(dirname "$0")/common.sh"
+
+if [ "$#" -ne 2 ]; then
+  echo "Usage: $0 <directory-of-tarballs> <version>" >&2
+  exit 2
+fi
+version="$2"
+require_semver "$version"
+directory="$(cd "$1" && pwd)"
+cd "$(dirname "$0")/../.."
+
+tarballs=()
+for entry in "${NPM_PACKAGES[@]}"; do
+  read -r _ _ prefix <<<"$entry"
+  tarballs+=("$directory/$prefix-$version.tgz")
+done
+consumer="$(mktemp -d)"
+trap 'rm -rf "$consumer"' EXIT
+
+echo "==> Install the tarballs into a consumer and use them"
+vector="$(node --print 'JSON.stringify(JSON.parse(fs.readFileSync("cloak-protocol/test-vectors/v1/identity.json", "utf8")).userIds[0])')"
+(
+  cd "$consumer"
+  npm init --yes >/dev/null
+  npm install --ignore-scripts --no-audit --no-fund "${tarballs[@]}" >/dev/null
+  node --input-type=module --eval "
+    import { cloakUserId } from '@voirdev/cloak-crypto';
+    import { createCloakClient, createMemoryStorage } from '@voirdev/cloak-client';
+    const vector = $vector;
+    if (cloakUserId(vector.hostUserId) !== vector.userId) throw new Error('The packed crypto derives another user id.');
+    const client = createCloakClient({ baseUrl: 'https://host.example/cloak/v1', storage: createMemoryStorage() });
+    if (typeof client.unlock !== 'function') throw new Error('The packed client has no unlock.');
+  "
+)

@@ -1,133 +1,123 @@
 # How Cloak works
 
-This page explains the model; [`PROTOCOL.md`](../cloak-protocol/PROTOCOL.md) defines every byte
-and rule of it, and the section numbers below point there.
+This page explains the model; [`PROTOCOL.md`](../cloak-protocol/PROTOCOL.md) defines every byte and
+rule of it, and the section numbers below point there. [Scenarios](scenarios.md) walks through what
+happens in each situation.
 
 ## Where it runs
 
 Cloak is a library, not a service. It runs in two places of the host application:
 
 - **On the backend**, the Spring Boot starter (or the core, in any JVM host) serves the Cloak API
-  under `/cloak/v1` next to the host's own endpoints, and keeps its tables in a PostgreSQL schema
-  of its own ([backend](backend.md)).
-- **In the client**, the TypeScript client does all cryptography on the device and checks
-  everything the server returns ([client](client.md)).
+  under `/cloak/v1` next to the host's own endpoints, and keeps its tables in a PostgreSQL schema of
+  its own ([backend](backend.md)).
+- **In the client**, the TypeScript client does all cryptography on the device and checks everything
+  the server returns ([client](client.md)).
 
-The host keeps its own sign-in. It tells Cloak who is calling, by its own user id, and Cloak
-decides what that user may read and write. The server is treated as an active adversary: it may
-lie, replay old answers, hide data, and act together with a member, and clients refuse what does
-not verify ([security model](security.md)).
+The host keeps its own sign-in and tells Cloak who is calling. The server is treated as an active
+adversary: it may lie, replay old answers, hide data and act together with a member, and clients
+refuse what does not verify ([security model](security.md)).
 
 ## Users and their keys
 
-Cloak names a user by a UUID derived from the host's user id (§5.0), so the host never maps ids.
-Each user has an identity (§5.1):
+Cloak names a user by a UUID derived from the host's user id (§5.0). Each user has an identity:
 
-- an encryption key pair (X25519) and a signing key pair (Ed25519), kept in a **private key
-  bundle** that the server stores encrypted;
-- a **master key** derived from the user's password and a random **secret key** that stays on the
-  user's devices (§5.3), which opens the bundle: the server holds neither, so guessing the password
-  alone opens nothing;
-- a **recovery key**, shown once at registration, which opens a second copy of the bundle and signs
-  key replacements (§5.5).
+- an encryption key pair and a signing key pair, in a **bundle** the server stores encrypted;
+- a **password** and a random **secret key** (`CS1-…`) that stays on the user's devices. Together
+  they open the bundle (§5.3). The server has neither, so guessing the password alone opens nothing;
+- a **recovery key** (`CR1-…`), shown at registration and at each key replacement. It restores
+  access, replaces the keys, and is asked for when a vault is handed over or the account deleted.
 
-Every key version is vouched for by a signed key statement, so a client follows a person's keys
-from the version it first saw (§5.2). The first time a device verifies an entry or a write by or
-about someone it pins their keys; adding someone needs their **fingerprint**, compared in person or
-by QR code, unless a vault the user accepted vouches for them (§9).
+Each new version of a person's keys is signed with the recovery key of the one before, so a client
+follows a person from the version it first trusted (§5.2). To add someone new, the user compares
+their **fingerprint** in person or by QR code, unless a vault the user accepted vouches for them
+(§9).
 
 ## Vaults
 
-A vault is the unit of access. It has members, each with a role:
+A vault is the unit of access. A **personal** vault belongs to one person, and nobody can ever be
+added to it. A **shared** vault has members with roles. The kind is chosen when the vault is made
+and never changes.
 
-| Role   | May                                                                                       |
-| ------ | ----------------------------------------------------------------------------------------- |
-| viewer | Read the vault's sections                                                                 |
-| editor | Also write sections, and create nodes whose home is the vault                             |
-| admin  | Also add and remove members, change roles, rotate the key, share own nodes into the vault |
-| owner  | Also appoint and remove owners, and delete the vault                                      |
+|                                                                     | Viewer | Editor | Admin | Owner                                     |
+| ------------------------------------------------------------------- | ------ | ------ | ----- | ----------------------------------------- |
+| Read everything in it, old content too                              | yes    | yes    | yes   | yes                                       |
+| Create, change and delete records                                   |        | yes    | yes   | yes                                       |
+| Invite and remove viewers and editors, change roles, rotate the key |        |        | yes   | yes                                       |
+| Invite and remove admins, hand the vault over, delete it            |        |        |       | yes                                       |
+| Leave                                                               | yes    | yes    | yes   | no: the owner hands it over or deletes it |
 
-Each vault has a **versioned key**, sealed with HPKE to every member (§6). Every change to members,
-roles, keys and node placement is an entry in the vault's **log**: signed by its author and
-chained by hash to the one before (§7). The server checks each entry before storing it, and every
-member's client replays the log and checks every rule again, so neither the server nor anyone
-without the needed role can add a member, change a role or hand out a key.
+Everyone manages only members with a weaker role. Access has no finer grain than a vault: to share
+one password with one person, use a vault for the two of them.
 
-Removing someone is a **rotation**: one signed request that removes the members and gives the
-vault a new key (§7.4). Old content is not re-encrypted; it stays readable through the key chain.
-Someone who leaves on their own, or replaces their keys, still knows the current key, so admins'
-clients show that a rotation is due.
+Each vault has a **versioned key** sealed to every member (§6), and a **log**: every change to
+members, roles and keys is an entry signed by its author and chained to the one before (§7). Every
+member's client replays the log and checks every rule, so neither the server nor anyone without the
+needed role can add a member, change a role or hand out a key.
 
-Vaults are independent: there is no nesting, no inheritance and no access without an account. A
-person an admin adds is a member at once by the log, but the vault is **pending** for them until
-they accept it, or everything from the person who added them (§12.4); only then is it listed for
-them and counted by the host's access checks. Acceptances are signed, and a vault the user accepted
-vouches for the keys of the people in it: they can be added elsewhere without a fingerprint (§9).
+An invited person holds the vault key from the start, but the server serves them the records only
+once they accept (§12.4). An invitation has no date: it stays open until they answer, an admin
+removes them, or they replace their keys.
 
-## Nodes and sections
+## Losing access
 
-A **node** holds the secrets of one record of the host application, such as a server or an
-account. It is made of named **sections**, each a JSON document encrypted on the device, padded to
-256-byte blocks, and signed by its writer (§8). A section's write names the newest log head its
-writer saw, so a reader checks it against the log at that point: the writer must have been an
-editor, and the key version must be the vault's at that head.
+One rule covers it all: **somebody lost access, so the vault gets a new key and a checkpoint**
+(§7.4).
 
-A node belongs to the user who created it. Its id derives from its owner, its **home vault** and a
-key the application chooses, usually its own record id (§7.7, §8.1). The owner places it with
-signed log entries:
+1. One signed entry takes the access away. An honest server closes it at once.
+2. The client of an admin or the owner then rotates the key by itself, and signs a **checkpoint**: a
+   list of what is in the vault at that moment.
 
-- `node_created` in the home vault makes all its sections valid there;
-- `node_shared` into another vault, where the owner is an admin, makes chosen section names, or
-  all of them, valid there; `node_unshared` takes them back.
+Boris leaves: his client signs "I leave". Anna removes Boris: her client signs "Boris is removed".
+The rest is the same. If Anna's app closes in between, the client of the next admin to sign in
+finishes. Nobody else waits, and nothing is re-encrypted: old content stays readable through the key
+chain.
 
-So a record can show its address to a contractor's vault while its password stays in the team's
-vault. A section written anywhere else is refused by every reader, however validly signed, and a
-client never writes content there. A share ends when its owner leaves the vault or is removed.
+The checkpoint is what stops back-dating (§7.5). Boris can still sign something with yesterday's
+date, but it is not in the list, so every reader refuses it.
 
-## Checkpoints
+## Records
 
-Whenever someone loses the right to write (a removal, a demotion, leaving, a key replacement), the
-change carries a **checkpoint**: a Merkle tree (RFC 6962) over the latest write of every live
-section, signed with it (§7.5). From then on, a write by someone who lost the right stands only if
-the checkpoint holds it. A removed or demoted editor therefore cannot add content others accept,
-not even backdated to before their removal. Readers check a write against a checkpoint with an
-audit path, or rebuild the root from its leaf list when they check many.
+A **node** holds the secrets of one record of the application. It lives in exactly one vault, under
+a random id, and is made of named **sections**, such as `password` and `notes`. Each section is a
+JSON document encrypted on the device and signed by its writer (§8).
 
-A member who keeps writing could make every checkpoint fail, since the server takes one only if it
-matches the stored writes. A client therefore pauses writes to the vault for a moment, reads what
-came since, and sends; writers meanwhile get `busy` and retry.
+- **Saving** names the version the user was shown. When someone else saved in between, nothing is
+  overwritten: the user sees both and decides.
+- **Sharing** a record means creating it in a shared vault, as a record of its own. When it is to
+  leave the personal vault, the application then deletes the original.
+- **Deleting** a record is one signature over the versions the user saw. It is final, and its id is
+  never used again.
 
 ## Key replacement
 
-When identity keys may have leaked, the user makes new ones with the recovery key, which signs them
-(§5.6). The replacement is recorded in every vault as a log entry, with a checkpoint where the user
-may write; from then on, the old keys have no rights there. What the old keys signed earlier stays
-valid, and the client lists entries it did not make for the user to review.
+When keys may have leaked, the user replaces them with the recovery code (§5.6):
+
+1. **One small request** makes the new keys. From then on an honest server accepts nothing signed
+   with the old ones, in any vault, and the host ends the user's other sign-ins.
+2. **Then vault by vault**: the client records the new keys, rotates the vault key where the user is
+   the owner or an admin, and renews the acceptance of a personal vault. In a shared one it first
+   shows the user the members.
+
+The steps can be interrupted and go on from any device. Nothing is undone: what the old keys signed
+stays. After a theft the secrets themselves must be changed, since the thief has read them.
 
 ## What a device remembers
 
-A device keeps, encrypted under a key from the user's bundle (§15):
-
-- the people it pinned and the key versions it verified;
-- the newest verified head of each vault's log, with a snapshot of the vault's state, so a later
-  session verifies only the entries after it;
-- the newest write it saw of each section.
-
-An older log, a log that does not continue the kept head, or an older or different write of a
-version it saw is refused as a **rollback** or a **fork**. The store can lose these records, which
-only makes the device trust as a new device would; it cannot forge them.
+A device keeps, encrypted under a key from the user's bundle (§15), whom it trusts, the newest
+verified state of each vault and the newest write it saw of each section. An older log or an older
+write is refused as a **rollback**, a different history as a broken chain or a **fork**, and a
+section that vanished without a signed reason is reported as missing. The store can lose these
+records, which only makes the device trust as a new one would; it cannot forge them.
 
 ## Deleting
 
-- **An account** is deleted by the user, with a signed request valid for a few minutes, once they
-  belong to no vault they accepted that has another member who is not deleted (§5.7): the client
-  first deletes the vaults where the user is the only member and leaves the others. The host can
-  also erase a user from its own code. The identity becomes a tombstone and its id never registers
-  again. Deletion does not revoke keys: for leaked keys, replace them.
-- **A vault** is deleted by an owner with a signed `vault_deleted`, the last entry of its log
-  (§12.3). Its content goes; its log stays, so members verify who deleted it.
-- **A node's sections** are removed by the host when it deletes the record, in the vaults the user
-  accepted and administers (`nodes.purge`). This is unsigned, like any loss of availability.
+Every deletion is final. Cloak has no trash, no earlier versions and no backup.
 
-Cloak has no backup of its own. Never restore its schema to an older point: clients see that as a
-rollback. The data's owners keep their own copies, since they read it in plaintext.
+- **A record**: signed by an editor, so members verify who deleted it. What the host removes without
+  a user is shown as removed by the service, unconfirmed.
+- **A vault**: signed by its owner. Its content goes; its log stays, so members verify who deleted
+  it.
+- **An account**: the client leaves other people's vaults and deletes the user's own, one by one; a
+  last request erases the identity (§5.7). An owner of a vault with other members hands it over or
+  deletes it first. The host can erase a user, or a vault, as well.

@@ -13,8 +13,7 @@ import java.time.Duration
  *
  * - `cloak.requests`, a timer tagged `operation` (the `operationId`) and `outcome` (`ok` or the
  *   error code);
- * - `cloak.refusals`, a counter tagged `code`, for every operation that did not succeed;
- * - `cloak.checkpoint.conflicts`, a counter tagged `operation`;
+ * - `cloak.changes`, a counter tagged `kind`, of the changes applied;
  * - `cloak.log.entries`, a counter tagged `kind`;
  * - `cloak.checkpoint.size`, a distribution of the leaves of stored checkpoints.
  *
@@ -25,7 +24,7 @@ import java.time.Duration
 internal class MicrometerCloakEvents(
     private val registry: ObjectProvider<MeterRegistry>,
 ) : CloakEvents {
-    /** Times the operation and counts a refusal. */
+    /** Times the operation. */
     override fun operationCompleted(operation: String, outcome: String, duration: Duration) {
         val meters = registry.ifAvailable ?: return
         Timer.builder("cloak.requests")
@@ -34,17 +33,12 @@ internal class MicrometerCloakEvents(
             .tag("outcome", outcome)
             .register(meters)
             .record(duration)
-        if (outcome != CloakEvents.OUTCOME_OK) {
-            Counter.builder("cloak.refusals").description("Cloak operations that did not succeed").tag("code", outcome)
-                .register(meters).increment()
-        }
     }
 
-    /** Counts a checkpoint conflict. */
-    override fun checkpointConflict(operation: String) {
+    /** Counts an applied change. */
+    override fun changeApplied(kind: String) {
         val meters = registry.ifAvailable ?: return
-        Counter.builder("cloak.checkpoint.conflicts").description("Checkpoints built again because writes slipped in")
-            .tag("operation", operation).register(meters).increment()
+        Counter.builder("cloak.changes").description("Changes of vaults applied").tag("kind", kind).register(meters).increment()
     }
 
     /** Counts a stored log entry. */

@@ -6,7 +6,8 @@ import java.nio.charset.CodingErrorAction
 
 /**
  * The host application's own id of a user, exactly as its authentication gives it
- * (`PROTOCOL.md` §5.0): any string of 1 to 255 bytes in UTF-8, compared byte for byte.
+ * (`PROTOCOL.md` §5.0): any string of 1 to 255 bytes in UTF-8 without U+0000,
+ * compared byte for byte.
  *
  * Its [userId] is the id Cloak derives from it.
  */
@@ -39,7 +40,7 @@ public class HostUserId private constructor(
          * @param value The host's id of the user.
          * @return The id.
          * @throws IllegalArgumentException when [value] is empty, longer than [MAX_BYTES] bytes in
-         *   UTF-8, or not well-formed Unicode.
+         *   UTF-8, not well-formed Unicode, or has U+0000.
          */
         @JvmStatic
         public fun of(value: String): HostUserId {
@@ -52,6 +53,7 @@ public class HostUserId private constructor(
             } catch (_: CharacterCodingException) {
                 throw IllegalArgumentException("A host user id must be well-formed Unicode.")
             }
+            require('\u0000' !in value) { "A host user id must not contain U+0000." }
             require(utf8.size in 1..MAX_BYTES) { "A host user id must be 1 to $MAX_BYTES bytes in UTF-8." }
             return HostUserId(value, utf8)
         }

@@ -40,5 +40,6 @@ echo "==> Packages still publish"
 version="$(tr -d '[:space:]' <VERSION)"
 gradle publishAllPublicationsToReleaseRepository -PreleaseVersion="$version"
 ci/release/pack-npm "$scratch/npm" "$version"
+ci/release/exercise-npm "$scratch/npm" "$version"
 
 echo "==> Verified"

@@ -1,5 +1,8 @@
 # cloak-server-core
 
+> **Experimental.** The API may change with any release before 1.0.0, and there may be security holes
+> nobody has found yet: [SECURITY.md](../SECURITY.md).
+
 The Cloak server without a web framework, for any JVM host: every check the protocol gives the
 server, persistence in the PostgreSQL schema `cloak`, and its Flyway migrations. It never decrypts
 anything and holds no keys. A Spring Boot host uses `cloak-spring-boot-starter`, which serves this
