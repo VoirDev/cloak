@@ -7,7 +7,7 @@
 | [`cloak-protocol`](../cloak-protocol)                       | The contract: `PROTOCOL.md`, the OpenAPI spec, test vectors, their generator and an independent JDK verifier |
 | [`cloak-api-models`](../cloak-api-models)                   | Kotlin API models, generated from the OpenAPI spec by fabrikt at build time                                  |
 | [`cloak-server-core`](../cloak-server-core)                 | The server without a web framework: the protocol's server checks, persistence, migrations                    |
-| [`cloak-spring-boot-starter`](../cloak-spring-boot-starter) | Serves the API under `/cloak/v1` in a Spring Boot 4 app                                                      |
+| [`cloak-spring-boot-starter`](../cloak-spring-boot-starter) | Serves the API under `/cloak/v1` in a Spring Boot 4.2 app                                                    |
 | [`cloak-dev-server`](../cloak-dev-server)                   | A throwaway Spring Boot host for the client's end-to-end tests; never deploy it                              |
 | [`cloak-ts/packages/crypto`](../cloak-ts/packages/crypto)   | `@voirdev/cloak-crypto`: the protocol in TypeScript, including the reader's checks; no network               |
 | [`cloak-ts/packages/client`](../cloak-ts/packages/client)   | `@voirdev/cloak-client`: the TypeScript client apps use                                                      |

@@ -1,15 +1,15 @@
 package dev.voir.cloak.spring
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.ObjectNode
-import com.fasterxml.jackson.dataformat.yaml.YAMLFactory
-import com.networknt.schema.JsonSchemaFactory
 import com.networknt.schema.SchemaLocation
-import com.networknt.schema.SpecVersion
+import com.networknt.schema.SchemaRegistry
+import com.networknt.schema.SpecificationVersion
 import java.io.File
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
+import tools.jackson.dataformat.yaml.YAMLMapper
 
 /**
  * The OpenAPI contract, used to check that every response the starter sends has a status the
@@ -19,9 +19,9 @@ object OpenApiContract {
     private const val DOCUMENT_URI = "https://cloak.test/openapi.json"
     private val json = ObjectMapper()
     private val document: JsonNode =
-        ObjectMapper(YAMLFactory()).readTree(File(System.getProperty("cloak.openapi")))
-    private val factory = JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012) { builder ->
-        builder.schemaLoaders { it.schemas(mapOf(DOCUMENT_URI to json.writeValueAsString(document))) }
+        YAMLMapper().readTree(File(System.getProperty("cloak.openapi")))
+    private val registry = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12) { builder ->
+        builder.schemas(mapOf(DOCUMENT_URI to json.writeValueAsString(document)))
     }
 
     /** Path items as (path regex, path item), literal paths first, as Spring routes them. */
@@ -38,7 +38,7 @@ object OpenApiContract {
         val item = operations.firstOrNull { it.first.matches(path) }?.second ?: fail("No spec path matches $path")
         val operation = item[method.lowercase()] ?: fail("The spec has no $method $path")
         var response = operation["responses"][status.toString()] ?: fail("The spec lists no $status for $method $path")
-        response["\$ref"]?.let { response = resolve(it.asText()) }
+        response["\$ref"]?.let { response = resolve(it.asString()) }
         val content = response["content"]
         if (content == null) {
             assertTrue(body.isEmpty(), "$method $path $status must have no body")
@@ -46,8 +46,8 @@ object OpenApiContract {
         }
         val media = content.properties().firstOrNull { contentType?.startsWith(it.key) == true }
             ?: fail("$method $path $status returned $contentType, the spec says ${content.properties().map { it.key }}")
-        val schemaRef = media.value["schema"]["\$ref"]?.asText() ?: fail("Inline response schemas are not supported")
-        val errors = factory.getSchema(SchemaLocation.of(DOCUMENT_URI + schemaRef)).validate(json.readTree(body))
+        val schemaRef = media.value["schema"]["\$ref"]?.asString() ?: fail("Inline response schemas are not supported")
+        val errors = registry.getSchema(SchemaLocation.of(DOCUMENT_URI + schemaRef)).validate(json.readTree(body))
         assertTrue(errors.isEmpty(), "$method $path $status does not match $schemaRef: $errors\n$body")
     }
 
@@ -57,7 +57,7 @@ object OpenApiContract {
      * @param schema Its name in `components/schemas`.
      */
     fun checkSchema(schema: String, body: String) {
-        val errors = factory.getSchema(SchemaLocation.of("$DOCUMENT_URI#/components/schemas/$schema")).validate(json.readTree(body))
+        val errors = registry.getSchema(SchemaLocation.of("$DOCUMENT_URI#/components/schemas/$schema")).validate(json.readTree(body))
         assertTrue(errors.isEmpty(), "Does not match $schema: $errors\n$body")
     }
 
@@ -69,9 +69,9 @@ object OpenApiContract {
      */
     fun flatten(schema: JsonNode): ObjectNode {
         val merged = json.createObjectNode()
-        schema["\$ref"]?.let { merged.setAll<ObjectNode>(flatten(resolve(it.asText()))) }
-        schema["allOf"]?.forEach { merged.setAll<ObjectNode>(flatten(it)) }
-        schema.properties().filter { it.key != "\$ref" && it.key != "allOf" }.forEach { merged.set<JsonNode>(it.key, it.value) }
+        schema["\$ref"]?.let { merged.setAll(flatten(resolve(it.asString()))) }
+        schema["allOf"]?.values()?.forEach { merged.setAll(flatten(it)) }
+        schema.properties().filter { it.key != "\$ref" && it.key != "allOf" }.forEach { merged.set(it.key, it.value) }
         return merged
     }
 
@@ -85,7 +85,7 @@ object OpenApiContract {
         resolve("#/components/schemas/$schema")["properties"].properties().associate { (name, property) -> name to property["examples"][0].asLong() }
 
     /** The codes of `ErrorCode`. */
-    val errorCodes: List<String> by lazy { resolve("#/components/schemas/ErrorCode")["enum"].map { it.asText() } }
+    val errorCodes: List<String> by lazy { resolve("#/components/schemas/ErrorCode")["enum"].values().map { it.asString() } }
 
     /**
      * One operation of the spec.
@@ -101,7 +101,7 @@ object OpenApiContract {
     val specOperations: List<Operation> by lazy {
         document["paths"].properties().flatMap { (template, item) ->
             item.properties().filter { it.key in setOf("get", "put", "post", "patch", "delete") }.map { (method, operation) ->
-                Operation(method.uppercase(), template, operation["operationId"].asText(), operation["requestBody"]?.get("content")?.get("application/json")?.get("schema"))
+                Operation(method.uppercase(), template, operation["operationId"].asString(), operation["requestBody"]?.get("content")?.get("application/json")?.get("schema"))
             }
         }
     }

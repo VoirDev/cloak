@@ -23,7 +23,7 @@ dependencies {
     testImplementation(libs.spring.boot.starter.test)
     testImplementation(libs.spring.boot.webmvc.test)
     testImplementation(libs.json.schema.validator)
-    testImplementation(libs.jackson2.dataformat.yaml)
+    testImplementation(libs.jackson.dataformat.yaml)
     testImplementation(libs.micrometer.core)
     testImplementation(libs.spring.boot.health)
 }

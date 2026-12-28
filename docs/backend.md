@@ -6,7 +6,7 @@ signed records.
 
 | Artifact                    | Use it when                                                                                    |
 | --------------------------- | ---------------------------------------------------------------------------------------------- |
-| `cloak-spring-boot-starter` | The host is a Spring Boot 4 servlet application: it serves the API under `/cloak/v1`           |
+| `cloak-spring-boot-starter` | The host is a Spring Boot 4.2 servlet application: it serves the API under `/cloak/v1`         |
 | `cloak-server-core`         | Any other JVM host: the same operations without a web framework, for the host's own HTTP layer |
 | `cloak-api-models`          | The wire models, generated from the OpenAPI spec; the starter brings them in                   |
 

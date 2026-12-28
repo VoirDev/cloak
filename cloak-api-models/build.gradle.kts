@@ -19,8 +19,7 @@ fabrikt {
             datetime = Instant
         }
         model {
-            serializationLibrary = Jackson
-            sealedInterfacesForOneOf = enabled
+            serializationLibrary = Jackson3
             ignoreUnknownProperties = enabled
         }
     }

@@ -34,6 +34,8 @@ an empty `cloak` schema and clear every device's local state.
   Limits are constants, listed in [docs/backend.md](docs/backend.md#limits).
 - The host APIs name a record by its vault and id and count only accepted vaults. `identity.erase`
   erases the user alone and returns the vaults they own; `vaults.erase` erases one vault.
+- **The starter is for Spring Boot 4.2**: it is built with and tested on 4.2.1. Earlier versions are not
+  tested.
 - `@voirdev/cloak-crypto` exports what a client needs and no low-level functions.
 - A `CloakStorage` has a `lock`, which keeps tabs and processes from overwriting each other's
   records.

@@ -27,7 +27,7 @@ stays your risk, is in the [security model](docs/security.md).
 
 ## In your backend
 
-A Spring Boot 4 application with PostgreSQL adds the starter, which serves the API under
+A Spring Boot 4.2 application with PostgreSQL adds the starter, which serves the API under
 `/cloak/v1`, and says who is calling:
 
 ```kotlin
@@ -68,7 +68,7 @@ Every release is published to GitHub Packages, all under one version.
 
 | Package                                    | For                                                  |
 | ------------------------------------------ | ---------------------------------------------------- |
-| `dev.voir.cloak:cloak-spring-boot-starter` | Spring Boot 4 backends                               |
+| `dev.voir.cloak:cloak-spring-boot-starter` | Spring Boot 4.2 backends                             |
 | `dev.voir.cloak:cloak-server-core`         | Any other JVM backend                                |
 | `@voirdev/cloak-client`                    | TypeScript clients                                   |
 | `dev.voir.cloak:cloak-api-models`          | The wire models; the starter brings them in          |
